@@ -4,6 +4,8 @@ import { logger } from "@/lib/logger";
 import { InviteService } from "@/core/services/invites/invite.service";
 import { MemberDataService } from "@/core/services/members/member-data.service";
 import { RolesService } from "@/core/services/roles/roles.service";
+import { BOT_NAME, WEBSITE_URL } from "@/shared/config/branding";
+import { REWARDS, formatDollars } from "@/shared/config/rewards";
 import { JAIL, VERIFIED } from "@/shared/config/roles";
 import { findTextChannel } from "@/shared/utils/channel.utils";
 import type { GuildMember } from "discord.js";
@@ -26,6 +28,27 @@ async function postWelcome(member: GuildMember): Promise<void> {
         error: String(e),
       }),
     );
+}
+
+// One-time pointer to the two reward channels a new member would otherwise have to find.
+async function sendWelcomeDm(member: GuildMember): Promise<void> {
+  const mention = (name: string) => {
+    const channel = findTextChannel(member.guild, name);
+    return channel ? `<#${channel.id}>` : `#${name}`;
+  };
+  const bonus =
+    REWARDS.connect > 0
+      ? ` for a one-time $${formatDollars(REWARDS.connect)} bonus`
+      : "";
+  const lines = [
+    `Welcome to ${member.guild.name}! Two quick steps for free ${BOT_NAME} balance:`,
+    `1. Link your Discord at ${WEBSITE_URL}/settings, then press Verify & Claim in ${mention("verify")}${bonus}.`,
+    `2. Vote for us in ${mention("vote")} every 12 hours for more balance.`,
+    "Free models are rate limited, so that balance lets you use the paid ones without waiting. Questions? Ask in the server or open a ticket.",
+  ];
+  await member
+    .send({ content: lines.join("\n"), allowedMentions: { parse: [] } })
+    .catch(() => {});
 }
 
 export async function handleGuildMemberAdd(member: GuildMember): Promise<void> {
@@ -72,6 +95,7 @@ export async function handleGuildMemberAdd(member: GuildMember): Promise<void> {
   if (member.pending) return;
 
   await restoreRoles(member, savedRoles);
+  if (!savedRoles.length) await sendWelcomeDm(member);
 }
 
 export async function handleRulesAccepted(member: GuildMember): Promise<void> {
@@ -79,6 +103,7 @@ export async function handleRulesAccepted(member: GuildMember): Promise<void> {
   if (!savedRoles.some((r) => r.name === JAIL)) {
     await restoreRoles(member, savedRoles);
   }
+  if (!savedRoles.length) await sendWelcomeDm(member);
   await InviteService.acceptRules(member).catch((e) =>
     logger.error("Invite credit on rules accept failed", {
       member: member.id,
