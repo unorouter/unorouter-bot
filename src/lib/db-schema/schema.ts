@@ -695,6 +695,19 @@ export const personalInvite = pgTable(
   ],
 );
 
+// Minigame coins. A play currency that never converts to balance, so betting
+// it is not gambling with real value.
+export const coinAccount = pgTable("coin_accounts", {
+  memberId: text("member_id").primaryKey(),
+  wallet: bigint("wallet", { mode: "number" }).default(0).notNull(),
+  bank: bigint("bank", { mode: "number" }).default(0).notNull(),
+  streak: integer("streak").default(0).notNull(),
+  lastDailyAt: bigint("last_daily_at", { mode: "number" }).default(0).notNull(),
+  lastFishAt: bigint("last_fish_at", { mode: "number" }).default(0).notNull(),
+  lastRobAt: bigint("last_rob_at", { mode: "number" }).default(0).notNull(),
+  createdAt: createdAt(),
+});
+
 // --- Reward domain ---
 
 // Append-only audit: one row per successful new-api credit. granted_by is NULL
