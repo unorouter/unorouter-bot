@@ -29,6 +29,7 @@ export const ButtonIdPrefix = {
   BugRedeem: "bug_redeem",
   DmToggle: "dm_toggle",
   RaffleEnter: "raffle_enter",
+  Coinflip: "coinflip",
 } as const;
 
 export const ButtonIdBuilder = {
@@ -38,6 +39,8 @@ export const ButtonIdBuilder = {
   dmToggle: (source: string) => `${ButtonIdPrefix.DmToggle}:${source}`,
   raffleEnter: (raffleId: number) =>
     `${ButtonIdPrefix.RaffleEnter}:${raffleId}`,
+  coinflip: (userId: string, side: "heads" | "tails", bet: number) =>
+    `${ButtonIdPrefix.Coinflip}:${userId}:${side}:${bet}`,
 } as const;
 
 export const ButtonIdPattern = {
@@ -45,6 +48,7 @@ export const ButtonIdPattern = {
   BugRedeem: new RegExp(`^${ButtonIdPrefix.BugRedeem}:\\d+$`),
   DmToggle: new RegExp(`^${ButtonIdPrefix.DmToggle}:\\w+$`),
   RaffleEnter: new RegExp(`^${ButtonIdPrefix.RaffleEnter}:\\d+$`),
+  Coinflip: new RegExp(`^${ButtonIdPrefix.Coinflip}:\\d+:(heads|tails):\\d+$`),
 } as const;
 
 // --- Modal ids ---

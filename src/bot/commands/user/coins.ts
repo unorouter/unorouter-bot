@@ -1,17 +1,32 @@
+import { coinEmbed, flipAgainRow, spinEmbed } from "@/core/embeds/coins.embed";
 import {
   CoinService,
+  fmt,
   type CoinResult,
 } from "@/core/services/coins/coin.service";
 import { findTextChannel } from "@/shared/utils/channel.utils";
+import { ButtonIdPattern, ButtonIdPrefix } from "@/types/custom-ids";
 import {
   ApplicationCommandOptionType,
+  ButtonInteraction,
   CommandInteraction,
+  EmbedBuilder,
   MessageFlags,
   User,
 } from "discord.js";
-import { Discord, Slash, SlashChoice, SlashOption } from "discordx";
+import {
+  ButtonComponent,
+  Discord,
+  Slash,
+  SlashChoice,
+  SlashOption,
+} from "discordx";
 
 const GAMES_CHANNEL = "games";
+const SPIN_FRAMES = ["🪙 Flipping.", "🪙 Flipping..", "🪙 Flipping..."];
+const MEDALS = ["🥇", "🥈", "🥉"];
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // Keeps the games out of the chat channels. Without a games channel they run anywhere.
 async function inGamesChannel(
@@ -22,21 +37,41 @@ async function inGamesChannel(
     : null;
   if (!games || interaction.channelId === games.id) return true;
   await interaction.reply({
-    content: `Coin games are played in <#${games.id}>.`,
+    content: `🎰 Coin games are played in <#${games.id}>.`,
     flags: [MessageFlags.Ephemeral],
   });
   return false;
 }
 
 async function answer(
-  interaction: CommandInteraction,
+  interaction: CommandInteraction | ButtonInteraction,
   result: CoinResult,
   ping: string[] = [],
 ): Promise<void> {
   await interaction.reply({
-    content: result.text,
+    embeds: [coinEmbed(interaction.user, result)],
     allowedMentions: { users: result.ok ? ping : [] },
     flags: result.ok ? [] : [MessageFlags.Ephemeral],
+  });
+}
+
+// The outcome is settled before the spin starts; the frames are only suspense.
+async function spin(
+  interaction: CommandInteraction | ButtonInteraction,
+  side: "heads" | "tails",
+  bet: number,
+  result: CoinResult,
+): Promise<void> {
+  for (const frame of SPIN_FRAMES.slice(1)) {
+    await sleep(600);
+    await interaction.editReply({
+      embeds: [spinEmbed(interaction.user, side, bet, frame)],
+    });
+  }
+  await sleep(600);
+  await interaction.editReply({
+    embeds: [coinEmbed(interaction.user, result)],
+    components: [flipAgainRow(interaction.user.id, side, bet)],
   });
 }
 
@@ -46,12 +81,12 @@ function parseAmount(raw: string): number | "all" | null {
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
-const AMOUNT_OPTION = {
-  name: "amount",
-  description: "A number of coins, or all",
-  required: true,
-  type: ApplicationCommandOptionType.String,
-} as const;
+const BAD_AMOUNT: CoinResult = {
+  ok: false,
+  tone: "info",
+  title: "🤔 How many?",
+  text: "Give a whole number of coins, or all.",
+};
 
 @Discord()
 export class CoinsCommand {
@@ -73,8 +108,21 @@ export class CoinsCommand {
     if (!(await inGamesChannel(interaction))) return;
     const target = user ?? interaction.user;
     const acc = await CoinService.get(target.id);
+    const embed = new EmbedBuilder()
+      .setColor(0xd500f9)
+      .setAuthor({
+        name: target.displayName,
+        iconURL: target.displayAvatarURL(),
+      })
+      .setTitle(`🪙 ${fmt(acc.wallet + acc.bank)} coins`)
+      .setThumbnail(target.displayAvatarURL())
+      .addFields(
+        { name: "👛 Wallet", value: fmt(acc.wallet), inline: true },
+        { name: "🏦 Bank", value: fmt(acc.bank), inline: true },
+        { name: "🔥 Streak", value: `${acc.streak} days`, inline: true },
+      );
     await interaction.reply({
-      content: `<@${target.id}> has **${acc.wallet}** coins in the wallet and **${acc.bank}** in the bank. Daily streak ${acc.streak}.`,
+      embeds: [embed],
       allowedMentions: { parse: [] },
     });
   }
@@ -127,10 +175,41 @@ export class CoinsCommand {
     interaction: CommandInteraction,
   ) {
     if (!(await inGamesChannel(interaction))) return;
-    await answer(
-      interaction,
-      await CoinService.coinflip(interaction.user.id, bet, side),
-    );
+    const result = await CoinService.coinflip(interaction.user.id, bet, side);
+    if (!result.ok) {
+      await answer(interaction, result);
+      return;
+    }
+    await interaction.reply({
+      embeds: [spinEmbed(interaction.user, side, bet, SPIN_FRAMES[0]!)],
+    });
+    await spin(interaction, side, bet, result);
+  }
+
+  @ButtonComponent({ id: ButtonIdPattern.Coinflip })
+  async flipAgain(interaction: ButtonInteraction) {
+    const [owner, rawSide, rawBet] = interaction.customId
+      .slice(`${ButtonIdPrefix.Coinflip}:`.length)
+      .split(":");
+    const side = rawSide === "tails" ? "tails" : "heads";
+    const bet = Number(rawBet);
+    if (owner !== interaction.user.id) {
+      await interaction.reply({
+        content: "🪙 Get your own coin, use /coinflip.",
+        flags: [MessageFlags.Ephemeral],
+      });
+      return;
+    }
+    const result = await CoinService.coinflip(interaction.user.id, bet, side);
+    if (!result.ok) {
+      await answer(interaction, result);
+      return;
+    }
+    await interaction.update({
+      embeds: [spinEmbed(interaction.user, side, bet, SPIN_FRAMES[0]!)],
+      components: [],
+    });
+    await spin(interaction, side, bet, result);
   }
 
   @Slash({
@@ -139,21 +218,22 @@ export class CoinsCommand {
     dmPermission: false,
   })
   async deposit(
-    @SlashOption(AMOUNT_OPTION) raw: string,
+    @SlashOption({
+      name: "amount",
+      description: "A number of coins, or all",
+      required: true,
+      type: ApplicationCommandOptionType.String,
+    })
+    raw: string,
     interaction: CommandInteraction,
   ) {
     if (!(await inGamesChannel(interaction))) return;
     const amount = parseAmount(raw);
-    if (amount === null) {
-      await answer(interaction, {
-        ok: false,
-        text: "Give a whole number of coins, or all.",
-      });
-      return;
-    }
     await answer(
       interaction,
-      await CoinService.move(interaction.user.id, amount, true),
+      amount === null
+        ? BAD_AMOUNT
+        : await CoinService.move(interaction.user.id, amount, true),
     );
   }
 
@@ -163,21 +243,22 @@ export class CoinsCommand {
     dmPermission: false,
   })
   async withdraw(
-    @SlashOption(AMOUNT_OPTION) raw: string,
+    @SlashOption({
+      name: "amount",
+      description: "A number of coins, or all",
+      required: true,
+      type: ApplicationCommandOptionType.String,
+    })
+    raw: string,
     interaction: CommandInteraction,
   ) {
     if (!(await inGamesChannel(interaction))) return;
     const amount = parseAmount(raw);
-    if (amount === null) {
-      await answer(interaction, {
-        ok: false,
-        text: "Give a whole number of coins, or all.",
-      });
-      return;
-    }
     await answer(
       interaction,
-      await CoinService.move(interaction.user.id, amount, false),
+      amount === null
+        ? BAD_AMOUNT
+        : await CoinService.move(interaction.user.id, amount, false),
     );
   }
 
@@ -200,6 +281,8 @@ export class CoinsCommand {
     if (user.bot || user.id === interaction.user.id) {
       await answer(interaction, {
         ok: false,
+        tone: "info",
+        title: "🙃 Nice try",
         text: "Pick someone else to rob.",
       });
       return;
@@ -219,11 +302,18 @@ export class CoinsCommand {
   async rich(interaction: CommandInteraction) {
     if (!(await inGamesChannel(interaction))) return;
     const rows = await CoinService.top(10);
-    const lines = rows.map((r, i) => `${i + 1}. <@${r.memberId}> ${r.total}`);
+    const lines = rows.map(
+      (r, i) =>
+        `${MEDALS[i] ?? `**${i + 1}.**`} <@${r.memberId}>  🪙 ${fmt(r.total)}`,
+    );
+    const embed = new EmbedBuilder()
+      .setColor(0xffd600)
+      .setTitle("👑 Richest coin holders")
+      .setDescription(
+        lines.length ? lines.join("\n") : "Nobody has coins yet. Try /daily.",
+      );
     await interaction.reply({
-      content: lines.length
-        ? `**Richest coin holders**\n${lines.join("\n")}`
-        : "Nobody has coins yet. Try /daily.",
+      embeds: [embed],
       allowedMentions: { parse: [] },
     });
   }
