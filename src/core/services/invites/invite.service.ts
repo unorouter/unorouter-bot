@@ -4,6 +4,7 @@ import {
   inviteSeed,
   member,
   memberGuild,
+  personalInvite,
   rewardClaim,
 } from "@/lib/db-schema";
 import { logger } from "@/lib/logger";
@@ -26,17 +27,51 @@ type CachedInvite = {
 // a fresh invites.fetch() against this snapshot.
 const cache = new Map<string, Map<string, CachedInvite>>();
 
+// Personal invite code -> the member it was made for. Discord records the bot
+// as the inviter of these, so this map supplies the real one.
+const owners = new Map<string, string>();
+
 // "guildId:memberId" -> attribution held until the member accepts the server
 // rules, so a join that never passes rules screening never pays its inviter.
 const awaitingRules = new Map<string, { inviterId: string; code: string }>();
 
 function snapshot(invite: Invite): CachedInvite {
+  const owner = owners.get(invite.code);
   return {
     uses: invite.uses ?? 0,
     maxUses: invite.maxUses ?? 0,
-    inviterId: invite.inviterId,
-    inviterIsBot: invite.inviter?.bot ?? false,
+    inviterId: owner ?? invite.inviterId,
+    inviterIsBot: owner ? false : (invite.inviter?.bot ?? false),
   };
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null;
+}
+
+// The invite code Discord recorded for a join, read from the undocumented
+// search behind the Members page. Its index lags a join by up to ~2 minutes.
+async function joinedViaCode(member: GuildMember): Promise<string | null> {
+  for (const wait of [30_000, 30_000, 60_000, 60_000]) {
+    await new Promise((r) => setTimeout(r, wait));
+    const res: unknown = await member.client.rest
+      .post(`/guilds/${member.guild.id}/members-search`, {
+        body: { limit: 1, and_query: { user_id: { or_query: [member.id] } } },
+      })
+      .catch((e) => {
+        logger.warn("Join source lookup failed", {
+          member: member.id,
+          error: String(e),
+        });
+        return null;
+      });
+    if (!isRecord(res) || !Array.isArray(res.members)) continue;
+    const hit: unknown = res.members[0];
+    if (isRecord(hit) && typeof hit.source_invite_code === "string") {
+      return hit.source_invite_code;
+    }
+  }
+  return null;
 }
 
 export const InviteService = {
@@ -49,11 +84,61 @@ export const InviteService = {
       return null;
     });
     if (!invites) return;
+    const rows = await db
+      .select({ code: personalInvite.code, memberId: personalInvite.memberId })
+      .from(personalInvite)
+      .where(eq(personalInvite.guildId, guild.id));
+    for (const row of rows) owners.set(row.code, row.memberId);
     const map = new Map<string, CachedInvite>();
     for (const invite of invites.values()) {
       map.set(invite.code, snapshot(invite));
     }
     cache.set(guild.id, map);
+  },
+
+  // The member's own permanent link, created once and handed back after that.
+  async personalLink(member: GuildMember): Promise<string | null> {
+    const guild = member.guild;
+    const row = await db.query.personalInvite.findFirst({
+      where: and(
+        eq(personalInvite.guildId, guild.id),
+        eq(personalInvite.memberId, member.id),
+      ),
+      columns: { code: true },
+    });
+    const live = cache.get(guild.id);
+    if (row && (!live || live.has(row.code))) {
+      return `https://discord.gg/${row.code}`;
+    }
+
+    const channel = guild.rulesChannel ?? guild.systemChannel;
+    if (!channel) return null;
+    const invite = await channel
+      .createInvite({
+        maxAge: 0,
+        maxUses: 0,
+        unique: true,
+        reason: `Personal invite for ${member.user.username}`,
+      })
+      .catch((e) => {
+        logger.error("Personal invite create failed", {
+          member: member.id,
+          error: String(e),
+        });
+        return null;
+      });
+    if (!invite) return null;
+
+    owners.set(invite.code, member.id);
+    live?.set(invite.code, snapshot(invite));
+    await db
+      .insert(personalInvite)
+      .values({ guildId: guild.id, memberId: member.id, code: invite.code })
+      .onConflictDoUpdate({
+        target: [personalInvite.guildId, personalInvite.memberId],
+        set: { code: invite.code },
+      });
+    return invite.url;
   },
 
   trackCreate(invite: Invite): void {
@@ -120,18 +205,51 @@ export const InviteService = {
     }
     cache.set(guild.id, next);
 
-    if (candidates.length !== 1) {
-      if (candidates.length > 1) {
-        logger.warn("Ambiguous invite attribution, skipping", {
-          guild: guild.id,
-          member: member.id,
-          codes: candidates.map((c) => c.code),
-        });
-      }
+    if (candidates.length === 0) return;
+    if (candidates.length > 1) {
+      // Detached: the lookup waits on Discord's index, the join flow must not.
+      void InviteService.breakTie(member, candidates, Boolean(seenBefore));
       return;
     }
+    await InviteService.attribute(member, candidates[0]!, Boolean(seenBefore));
+  },
 
-    const hit = candidates[0]!;
+  async breakTie(
+    member: GuildMember,
+    candidates: Array<{
+      code: string;
+      inviterId: string | null;
+      inviterIsBot: boolean;
+    }>,
+    seenBefore: boolean,
+  ): Promise<void> {
+    const code = await joinedViaCode(member);
+    const hit = candidates.find((c) => c.code === code);
+    if (!hit) {
+      logger.warn("Ambiguous invite attribution, skipping", {
+        guild: member.guild.id,
+        member: member.id,
+        codes: candidates.map((c) => c.code),
+        joinedVia: code,
+      });
+      return;
+    }
+    const fresh = await member.guild.members.fetch(member.id).catch(() => null);
+    if (!fresh) return;
+    await InviteService.attribute(fresh, hit, seenBefore).catch((e) =>
+      logger.error("Invite tie-break credit failed", {
+        member: member.id,
+        error: String(e),
+      }),
+    );
+  },
+
+  async attribute(
+    member: GuildMember,
+    hit: { code: string; inviterId: string | null; inviterIsBot: boolean },
+    seenBefore: boolean,
+  ): Promise<void> {
+    const guild = member.guild;
     // Bot inviters = server-listing widgets (DISBOARD, Top.gg), not people.
     if (
       !hit.inviterId ||
@@ -186,12 +304,13 @@ export const InviteService = {
 
     if (!inserted.length) return;
 
-    await InviteService.reconcileInviter(guild.id, inviterId, member.id).catch((e) =>
-      logger.error("Invite reconcile failed", {
-        inviter: inviterId,
-        invitee: member.id,
-        error: String(e),
-      }),
+    await InviteService.reconcileInviter(guild.id, inviterId, member.id).catch(
+      (e) =>
+        logger.error("Invite reconcile failed", {
+          inviter: inviterId,
+          invitee: member.id,
+          error: String(e),
+        }),
     );
   },
 
@@ -316,7 +435,10 @@ export const InviteService = {
         .update(rewardClaim)
         .set({ earnedUnits: paidUnits, updatedAt: new Date().toISOString() })
         .where(
-          and(eq(rewardClaim.id, claim.id), eq(rewardClaim.earnedUnits, earned)),
+          and(
+            eq(rewardClaim.id, claim.id),
+            eq(rewardClaim.earnedUnits, earned),
+          ),
         )
         .catch(() => {});
       return;
@@ -357,10 +479,11 @@ export const InviteService = {
 
     const liveUses = new Map<string, number>();
     for (const invite of invites.values()) {
-      if (!invite.inviterId || invite.inviter?.bot || !invite.uses) continue;
+      const inv = snapshot(invite);
+      if (!inv.inviterId || inv.inviterIsBot || !inv.uses) continue;
       liveUses.set(
-        invite.inviterId,
-        (liveUses.get(invite.inviterId) ?? 0) + invite.uses,
+        inv.inviterId,
+        (liveUses.get(inv.inviterId) ?? 0) + inv.uses,
       );
     }
 

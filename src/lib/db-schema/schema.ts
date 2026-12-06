@@ -589,9 +589,7 @@ export const giveawayRaffleWinner = pgTable(
     rerolledFrom: integer("rerolled_from"),
     createdAt: createdAt(),
   },
-  (table) => [
-    index("idx_giveaway_raffle_winners_raffle").on(table.raffleId),
-  ],
+  (table) => [index("idx_giveaway_raffle_winners_raffle").on(table.raffleId)],
 );
 
 // Usage counters for the guild's own emoji and stickers, so dead ones can be
@@ -674,6 +672,26 @@ export const inviteSeed = pgTable(
       table.guildId,
       table.inviterId,
     ),
+  ],
+);
+
+// A permanent invite the bot created for one member through /invite. Discord
+// records the bot as its inviter, so joins through it are credited by this row.
+export const personalInvite = pgTable(
+  "personal_invites",
+  {
+    id: serial("id").primaryKey(),
+    guildId: text("guild_id").notNull(),
+    memberId: text("member_id").notNull(),
+    code: text("code").notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("uq_personal_invites_guild_member").on(
+      table.guildId,
+      table.memberId,
+    ),
+    uniqueIndex("uq_personal_invites_code").on(table.code),
   ],
 );
 
@@ -850,7 +868,10 @@ export const voteRoleHold = pgTable(
     createdAt: createdAt(),
   },
   (table) => [
-    uniqueIndex("uq_vote_role_holds_member_site").on(table.memberId, table.site),
+    uniqueIndex("uq_vote_role_holds_member_site").on(
+      table.memberId,
+      table.site,
+    ),
   ],
 );
 

@@ -16,6 +16,7 @@ import "./events/thread-create";
 import "./events/thread-delete";
 
 // Commands - User
+import "./commands/user/invite";
 import "./commands/user/me";
 import "./commands/user/members";
 import "./commands/user/notifications";

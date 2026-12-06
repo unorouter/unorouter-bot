@@ -78,6 +78,13 @@
       "when": 1792528421497,
       "tag": "0010_connect_once_per_account",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796563194886,
+      "tag": "0011_massive_magdalene",
+      "breakpoints": true
     }
   ]
 }
