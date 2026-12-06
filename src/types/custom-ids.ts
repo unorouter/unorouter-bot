@@ -30,6 +30,12 @@ export const ButtonIdPrefix = {
   DmToggle: "dm_toggle",
   RaffleEnter: "raffle_enter",
   Coinflip: "coinflip",
+  Crash: "crash",
+  Box: "box",
+  Heist: "heist",
+  Drop: "drop",
+  Shop: "shop",
+  Collect: "aquarium_collect",
 } as const;
 
 export const ButtonIdBuilder = {
@@ -41,6 +47,13 @@ export const ButtonIdBuilder = {
     `${ButtonIdPrefix.RaffleEnter}:${raffleId}`,
   coinflip: (userId: string, side: "heads" | "tails", bet: number) =>
     `${ButtonIdPrefix.Coinflip}:${userId}:${side}:${bet}`,
+  crash: (gameId: number) => `${ButtonIdPrefix.Crash}:${gameId}`,
+  box: (gameId: number, slot: number) =>
+    `${ButtonIdPrefix.Box}:${gameId}:${slot}`,
+  heist: (heistId: number) => `${ButtonIdPrefix.Heist}:${heistId}`,
+  drop: (dropId: number) => `${ButtonIdPrefix.Drop}:${dropId}`,
+  shop: (item: "rod" | "bait1" | "bait10") => `${ButtonIdPrefix.Shop}:${item}`,
+  collect: (userId: string) => `${ButtonIdPrefix.Collect}:${userId}`,
 } as const;
 
 export const ButtonIdPattern = {
@@ -48,6 +61,12 @@ export const ButtonIdPattern = {
   BugRedeem: new RegExp(`^${ButtonIdPrefix.BugRedeem}:\\d+$`),
   DmToggle: new RegExp(`^${ButtonIdPrefix.DmToggle}:\\w+$`),
   RaffleEnter: new RegExp(`^${ButtonIdPrefix.RaffleEnter}:\\d+$`),
+  Crash: new RegExp(`^${ButtonIdPrefix.Crash}:\\d+$`),
+  Box: new RegExp(`^${ButtonIdPrefix.Box}:\\d+:\\d$`),
+  Heist: new RegExp(`^${ButtonIdPrefix.Heist}:\\d+$`),
+  Drop: new RegExp(`^${ButtonIdPrefix.Drop}:\\d+$`),
+  Shop: new RegExp(`^${ButtonIdPrefix.Shop}:(rod|bait1|bait10)$`),
+  Collect: new RegExp(`^${ButtonIdPrefix.Collect}:\\d+$`),
   Coinflip: new RegExp(`^${ButtonIdPrefix.Coinflip}:\\d+:(heads|tails):\\d+$`),
 } as const;
 

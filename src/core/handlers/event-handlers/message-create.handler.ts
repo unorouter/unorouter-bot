@@ -1,4 +1,5 @@
 import { BoostService } from "@/core/services/boost/boost.service";
+import { CoinDropService } from "@/core/services/coins/coin-drop.service";
 import { MessagesService } from "@/core/services/messages/messages.service";
 import { DuplicateSpamService } from "@/core/services/spam/duplicate-spam.service";
 import { HoneypotService } from "@/core/services/spam/honeypot.service";
@@ -52,4 +53,6 @@ export async function handleMessageCreate(message: Message): Promise<void> {
   await TicketService.logTicketMessage(message);
 
   await ExpressionUsageService.trackMessage(message);
+
+  await CoinDropService.onMessage(message);
 }

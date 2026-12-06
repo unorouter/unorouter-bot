@@ -1,14 +1,32 @@
 import { coinEmbed, flipAgainRow, spinEmbed } from "@/core/embeds/coins.embed";
 import {
+  BAIT_PRICE,
+  RARITY_INCOME,
+  RODS,
+  RUSH_MULTIPLIER,
+  SPECIES,
+  BOUNTY_REWARD,
+  isoWeek,
+  weekendRush,
+  weeklyBounty,
+} from "@/core/services/coins/coin.data";
+import {
   CoinService,
   fmt,
   type CoinResult,
 } from "@/core/services/coins/coin.service";
-import { findTextChannel } from "@/shared/utils/channel.utils";
-import { ButtonIdPattern, ButtonIdPrefix } from "@/types/custom-ids";
+import { answer, inGamesChannel } from "@/core/utils/coins.utils";
 import {
+  ButtonIdBuilder,
+  ButtonIdPattern,
+  ButtonIdPrefix,
+} from "@/types/custom-ids";
+import {
+  ActionRowBuilder,
   ApplicationCommandOptionType,
+  ButtonBuilder,
   ButtonInteraction,
+  ButtonStyle,
   CommandInteraction,
   EmbedBuilder,
   MessageFlags,
@@ -22,38 +40,10 @@ import {
   SlashOption,
 } from "discordx";
 
-const GAMES_CHANNEL = "games";
 const SPIN_FRAMES = ["🪙 Flipping.", "🪙 Flipping..", "🪙 Flipping..."];
 const MEDALS = ["🥇", "🥈", "🥉"];
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-// Keeps the games out of the chat channels. Without a games channel they run anywhere.
-async function inGamesChannel(
-  interaction: CommandInteraction,
-): Promise<boolean> {
-  const games = interaction.guild
-    ? findTextChannel(interaction.guild, GAMES_CHANNEL)
-    : null;
-  if (!games || interaction.channelId === games.id) return true;
-  await interaction.reply({
-    content: `🎰 Coin games are played in <#${games.id}>.`,
-    flags: [MessageFlags.Ephemeral],
-  });
-  return false;
-}
-
-async function answer(
-  interaction: CommandInteraction | ButtonInteraction,
-  result: CoinResult,
-  ping: string[] = [],
-): Promise<void> {
-  await interaction.reply({
-    embeds: [coinEmbed(interaction.user, result)],
-    allowedMentions: { users: result.ok ? ping : [] },
-    flags: result.ok ? [] : [MessageFlags.Ephemeral],
-  });
-}
 
 // The outcome is settled before the spin starts; the frames are only suspense.
 async function spin(
@@ -88,11 +78,53 @@ const BAD_AMOUNT: CoinResult = {
   text: "Give a whole number of coins, or all.",
 };
 
+async function shopView(id: string) {
+  const acc = await CoinService.get(id);
+  const rod = RODS[acc.rod] ?? RODS[0]!;
+  const next = RODS[acc.rod + 1];
+  const ladder = RODS.map((r, i) => {
+    const mark = i === acc.rod ? "▶" : i < acc.rod ? "✅" : "🔒";
+    return `${mark} **${r.name}** ${r.price ? `${fmt(r.price)} 🪙` : "free"}  holds ${fmt(r.maxKg)} kg, casts every ${r.cooldownMin} min`;
+  });
+  const embed = new EmbedBuilder()
+    .setColor(0x00e5ff)
+    .setTitle("🏪 THE TACKLE SHOP")
+    .setDescription(
+      `${ladder.join("\n")}\n\n🪱 **Bait** ${BAIT_PRICE} 🪙 each. Rolls every catch twice and keeps the rarer fish.`,
+    )
+    .addFields(
+      { name: "👛 Wallet", value: fmt(acc.wallet), inline: true },
+      { name: "🎣 Your rod", value: rod.name, inline: true },
+      { name: "🪱 Bait", value: fmt(acc.bait), inline: true },
+    );
+  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder()
+      .setCustomId(ButtonIdBuilder.shop("rod"))
+      .setLabel(
+        next ? `Buy ${next.name} (${fmt(next.price)})` : "Best rod owned",
+      )
+      .setEmoji("🎣")
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(!next),
+    new ButtonBuilder()
+      .setCustomId(ButtonIdBuilder.shop("bait1"))
+      .setLabel(`1 bait (${BAIT_PRICE})`)
+      .setEmoji("🪱")
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId(ButtonIdBuilder.shop("bait10"))
+      .setLabel(`10 bait (${fmt(BAIT_PRICE * 10)})`)
+      .setEmoji("🪱")
+      .setStyle(ButtonStyle.Primary),
+  );
+  return { embeds: [embed], components: [row] };
+}
+
 @Discord()
 export class CoinsCommand {
   @Slash({
     name: "coins",
-    description: "Show a coin wallet and bank",
+    description: "Show a coin wallet, bank and progress",
     dmPermission: false,
   })
   async coins(
@@ -107,7 +139,8 @@ export class CoinsCommand {
   ) {
     if (!(await inGamesChannel(interaction))) return;
     const target = user ?? interaction.user;
-    const acc = await CoinService.get(target.id);
+    const view = await CoinService.aquarium(target.id);
+    const acc = view.acc;
     const embed = new EmbedBuilder()
       .setColor(0xd500f9)
       .setAuthor({
@@ -120,6 +153,17 @@ export class CoinsCommand {
         { name: "👛 Wallet", value: fmt(acc.wallet), inline: true },
         { name: "🏦 Bank", value: fmt(acc.bank), inline: true },
         { name: "🔥 Streak", value: `${acc.streak} days`, inline: true },
+        {
+          name: "🎣 Rod",
+          value: (RODS[acc.rod] ?? RODS[0]!).name,
+          inline: true,
+        },
+        {
+          name: "🐠 Aquarium",
+          value: `${view.rows.length}/${SPECIES.length} species`,
+          inline: true,
+        },
+        { name: "🪱 Bait", value: fmt(acc.bait), inline: true },
       );
     await interaction.reply({
       embeds: [embed],
@@ -139,12 +183,167 @@ export class CoinsCommand {
 
   @Slash({
     name: "fish",
-    description: "Cast a line for coins",
+    description: "Cast a line, fill your aquarium, chase the legends",
     dmPermission: false,
   })
   async fish(interaction: CommandInteraction) {
     if (!(await inGamesChannel(interaction))) return;
     await answer(interaction, await CoinService.fish(interaction.user.id));
+  }
+
+  @Slash({
+    name: "shop",
+    description: "Buy better rods and bait",
+    dmPermission: false,
+  })
+  async shop(interaction: CommandInteraction) {
+    if (!(await inGamesChannel(interaction))) return;
+    await interaction.reply({
+      ...(await shopView(interaction.user.id)),
+      flags: [MessageFlags.Ephemeral],
+    });
+  }
+
+  @ButtonComponent({ id: ButtonIdPattern.Shop })
+  async buy(interaction: ButtonInteraction) {
+    const item = interaction.customId.slice(`${ButtonIdPrefix.Shop}:`.length);
+    const id = interaction.user.id;
+    const result =
+      item === "rod"
+        ? await CoinService.buyRod(id)
+        : await CoinService.buyBait(id, item === "bait10" ? 10 : 1);
+    await interaction.update(await shopView(id));
+    // A new rod is worth showing off; bait and refusals stay private.
+    await interaction.followUp({
+      embeds: [coinEmbed(interaction.user, result)],
+      flags: result.ok && item === "rod" ? [] : [MessageFlags.Ephemeral],
+    });
+  }
+
+  @Slash({
+    name: "aquarium",
+    description: "Your fish collection and the coins it earns",
+    dmPermission: false,
+  })
+  async aquarium(
+    @SlashOption({
+      name: "user",
+      description: "Whose aquarium (default you)",
+      required: false,
+      type: ApplicationCommandOptionType.User,
+    })
+    user: User | undefined,
+    interaction: CommandInteraction,
+  ) {
+    if (!(await inGamesChannel(interaction))) return;
+    const target = user ?? interaction.user;
+    const view = await CoinService.aquarium(target.id);
+    const owned = new Map(view.rows.map((r) => [r.species, r]));
+    const lines = SPECIES.map((s) => {
+      const row = owned.get(s.id);
+      if (!row) return `❔ ??? *(${s.rarity.toLowerCase()})*`;
+      return `${s.emoji} **${s.name}** best ${(row.bestGrams / 1000).toFixed(2)} kg, caught ${row.caught}x, +${RARITY_INCOME[s.rarity]}/h`;
+    });
+    const complete = view.rows.filter(
+      (r) => SPECIES.find((s) => s.id === r.species)?.rarity !== "LEGENDARY",
+    ).length;
+    const needed = SPECIES.filter((s) => s.rarity !== "LEGENDARY").length;
+    const embed = new EmbedBuilder()
+      .setColor(0x00b0ff)
+      .setAuthor({
+        name: target.displayName,
+        iconURL: target.displayAvatarURL(),
+      })
+      .setTitle(`🐠 AQUARIUM  ${view.rows.length}/${SPECIES.length}`)
+      .setDescription(
+        `${lines.join("\n")}\n\n${complete >= needed ? "🐋 Legends are biting for you." : `🔒 Catch every non legendary species (${complete}/${needed}) to unlock legends.`}`,
+      )
+      .addFields(
+        {
+          name: "💸 Earns",
+          value: `${fmt(view.perHour)} 🪙/hour`,
+          inline: true,
+        },
+        {
+          name: "📦 Ready to collect",
+          value: `${fmt(view.pending)} 🪙`,
+          inline: true,
+        },
+      );
+    const mine = target.id === interaction.user.id;
+    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder()
+        .setCustomId(ButtonIdBuilder.collect(interaction.user.id))
+        .setLabel(`Collect ${fmt(view.pending)}`)
+        .setEmoji("💰")
+        .setStyle(ButtonStyle.Success)
+        .setDisabled(!mine || view.pending <= 0),
+    );
+    await interaction.reply({
+      embeds: [embed],
+      components: mine ? [row] : [],
+      allowedMentions: { parse: [] },
+    });
+  }
+
+  @ButtonComponent({ id: ButtonIdPattern.Collect })
+  async collect(interaction: ButtonInteraction) {
+    const owner = interaction.customId.slice(
+      `${ButtonIdPrefix.Collect}:`.length,
+    );
+    if (owner !== interaction.user.id) {
+      await interaction.reply({
+        content: "🐠 Not your aquarium, open yours with /aquarium.",
+        flags: [MessageFlags.Ephemeral],
+      });
+      return;
+    }
+    const result = await CoinService.collect(owner);
+    await interaction.update({ components: [] });
+    await interaction.followUp({
+      embeds: [coinEmbed(interaction.user, result)],
+      flags: result.ok ? [] : [MessageFlags.Ephemeral],
+    });
+  }
+
+  @Slash({
+    name: "quest",
+    description: "Today's quest, the weekly bounty and live events",
+    dmPermission: false,
+  })
+  async quest(interaction: CommandInteraction) {
+    if (!(await inGamesChannel(interaction))) return;
+    const acc = await CoinService.get(interaction.user.id);
+    const bounty = weeklyBounty();
+    const tomorrow = new Date();
+    tomorrow.setUTCHours(24, 0, 0, 0);
+    const embed = new EmbedBuilder()
+      .setColor(0xffd600)
+      .setAuthor({
+        name: interaction.user.displayName,
+        iconURL: interaction.user.displayAvatarURL(),
+      })
+      .setTitle("📜 QUEST BOARD")
+      .addFields(
+        {
+          name: "📜 Daily quest",
+          value: `${CoinService.questLabel(acc)}\nNew quest <t:${Math.floor(tomorrow.getTime() / 1000)}:R>`,
+        },
+        {
+          name: "🎯 Weekly bounty",
+          value: `Land a **${bounty.species.emoji} ${bounty.species.name}** of **${bounty.minKg} kg** or more for **${fmt(BOUNTY_REWARD)}** 🪙${acc.bountyWeek === isoWeek() ? " (claimed this week)" : ""}`,
+        },
+        {
+          name: "⚡ Events",
+          value: weekendRush()
+            ? `**WEEKEND RUSH** is live, ${RUSH_MULTIPLIER}x coins from fishing, dailies and chat drops.`
+            : `Weekend Rush (${RUSH_MULTIPLIER}x coins) runs every Saturday and Sunday. Chat drops spawn when the server gets lively.`,
+        },
+      );
+    await interaction.reply({
+      embeds: [embed],
+      flags: [MessageFlags.Ephemeral],
+    });
   }
 
   @Slash({
@@ -214,7 +413,7 @@ export class CoinsCommand {
 
   @Slash({
     name: "deposit",
-    description: "Move coins into your bank, safe from robbers",
+    description: "Move coins into your bank, safe from heists",
     dmPermission: false,
   })
   async deposit(
@@ -259,38 +458,6 @@ export class CoinsCommand {
       amount === null
         ? BAD_AMOUNT
         : await CoinService.move(interaction.user.id, amount, false),
-    );
-  }
-
-  @Slash({
-    name: "rob",
-    description: "Try to steal coins from someone's wallet",
-    dmPermission: false,
-  })
-  async rob(
-    @SlashOption({
-      name: "user",
-      description: "Who to rob",
-      required: true,
-      type: ApplicationCommandOptionType.User,
-    })
-    user: User,
-    interaction: CommandInteraction,
-  ) {
-    if (!(await inGamesChannel(interaction))) return;
-    if (user.bot || user.id === interaction.user.id) {
-      await answer(interaction, {
-        ok: false,
-        tone: "info",
-        title: "🙃 Nice try",
-        text: "Pick someone else to rob.",
-      });
-      return;
-    }
-    await answer(
-      interaction,
-      await CoinService.rob(interaction.user.id, user.id),
-      [user.id],
     );
   }
 

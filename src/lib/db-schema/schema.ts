@@ -705,8 +705,38 @@ export const coinAccount = pgTable("coin_accounts", {
   lastDailyAt: bigint("last_daily_at", { mode: "number" }).default(0).notNull(),
   lastFishAt: bigint("last_fish_at", { mode: "number" }).default(0).notNull(),
   lastRobAt: bigint("last_rob_at", { mode: "number" }).default(0).notNull(),
+  rod: integer("rod").default(0).notNull(),
+  bait: integer("bait").default(0).notNull(),
+  aquariumCollectedAt: bigint("aquarium_collected_at", { mode: "number" })
+    .default(0)
+    .notNull(),
+  questDay: text("quest_day").default("").notNull(),
+  questKind: text("quest_kind").default("").notNull(),
+  questProgress: integer("quest_progress").default(0).notNull(),
+  questTarget: integer("quest_target").default(0).notNull(),
+  questReward: integer("quest_reward").default(0).notNull(),
+  questDone: boolean("quest_done").default(false).notNull(),
+  bountyWeek: integer("bounty_week").default(0).notNull(),
   createdAt: createdAt(),
 });
+
+// Best catch per species. Weights are whole grams.
+export const coinAquarium = pgTable(
+  "coin_aquarium",
+  {
+    id: serial("id").primaryKey(),
+    memberId: text("member_id").notNull(),
+    species: text("species").notNull(),
+    bestGrams: integer("best_grams").notNull(),
+    caught: integer("caught").default(1).notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_coin_aquarium_member_species").on(
+      table.memberId,
+      table.species,
+    ),
+  ],
+);
 
 // --- Reward domain ---
 

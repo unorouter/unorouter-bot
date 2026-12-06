@@ -1,17 +1,30 @@
 import { db } from "@/lib/db";
-import { coinAccount } from "@/lib/db-schema";
+import { coinAccount, coinAquarium } from "@/lib/db-schema";
+import {
+  BAIT_PRICE,
+  BOUNTY_REWARD,
+  QUESTS,
+  RARITY_INCOME,
+  RARITY_WEIGHT,
+  RODS,
+  RUSH_MULTIPLIER,
+  SPECIES,
+  isoWeek,
+  weekendRush,
+  weeklyBounty,
+  type Rarity,
+} from "@/core/services/coins/coin.data";
 import { desc, eq, inArray, sql } from "drizzle-orm";
 
 const HOUR = 3_600_000;
 const DAILY_COOLDOWN = 20 * HOUR;
 const STREAK_WINDOW = 48 * HOUR;
 const STREAK_MAX_BONUS = 10;
-const FISH_COOLDOWN = 10 * 60_000;
-const ROB_COOLDOWN = HOUR;
-const ROB_MIN_WALLET = 100;
-const ROB_SUCCESS = 0.4;
+const AQUARIUM_MAX_HOURS = 24;
+const HEIST_FINE = 150;
 
 type Account = typeof coinAccount.$inferSelect;
+type AquariumRow = typeof coinAquarium.$inferSelect;
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export type CoinTone = "win" | "lose" | "jackpot" | "info";
@@ -24,32 +37,26 @@ export type CoinResult = {
   fields?: Array<{ name: string; value: string }>;
 };
 
-const CATCHES = [
-  { name: "👢 an old boot", rarity: "JUNK", min: 0, max: 5, weight: 40 },
-  { name: "🐟 a sardine", rarity: "COMMON", min: 10, max: 25, weight: 35 },
-  { name: "🐠 a salmon", rarity: "RARE", min: 40, max: 80, weight: 18 },
-  { name: "✨ a golden koi", rarity: "EPIC", min: 120, max: 200, weight: 6 },
-  {
-    name: "🐋 a legendary whale",
-    rarity: "LEGENDARY",
-    min: 500,
-    max: 500,
-    weight: 1,
-  },
-];
-
 export const fmt = (n: number) => n.toLocaleString("en-US");
 
-function roll(min: number, max: number): number {
+export function roll(min: number, max: number): number {
   return min + Math.floor(Math.random() * (max - min + 1));
 }
 
-function refused(title: string, text: string): CoinResult {
+export function refused(title: string, text: string): CoinResult {
   return { ok: false, tone: "info", title, text };
 }
 
-function readyAt(ms: number): string {
+export function readyAt(ms: number): string {
   return `<t:${Math.floor(ms / 1000)}:R>`;
+}
+
+function today(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function rushNote(): string {
+  return weekendRush() ? `\n⚡ **WEEKEND RUSH** ${RUSH_MULTIPLIER}x coins` : "";
 }
 
 function streakBar(streak: number): string {
@@ -58,15 +65,16 @@ function streakBar(streak: number): string {
 }
 
 async function lock(tx: Tx, ids: string[]): Promise<Map<string, Account>> {
+  const unique = [...new Set(ids)].sort();
   await tx
     .insert(coinAccount)
-    .values(ids.map((memberId) => ({ memberId })))
+    .values(unique.map((memberId) => ({ memberId })))
     .onConflictDoNothing();
-  // Sorted ids give every transaction the same lock order, so two robs can't deadlock.
+  // Sorted ids give every transaction the same lock order, so multi-player payouts can't deadlock.
   const rows = await tx
     .select()
     .from(coinAccount)
-    .where(inArray(coinAccount.memberId, [...ids].sort()))
+    .where(inArray(coinAccount.memberId, unique))
     .orderBy(coinAccount.memberId)
     .for("update");
   return new Map(rows.map((r) => [r.memberId, r]));
@@ -78,9 +86,132 @@ async function one(tx: Tx, id: string): Promise<Account> {
   return row;
 }
 
+async function addWallet(tx: Tx, id: string, delta: number): Promise<void> {
+  await tx
+    .update(coinAccount)
+    .set({ wallet: sql`${coinAccount.wallet} + ${delta}` })
+    .where(eq(coinAccount.memberId, id));
+}
+
+// Today's quest, rolled on first touch of the UTC day.
+async function ensureQuest(tx: Tx, acc: Account): Promise<Account> {
+  if (acc.questDay === today()) return acc;
+  const kind = QUESTS[Math.floor(Math.random() * QUESTS.length)]!;
+  const target = roll(kind.min, kind.max);
+  const next = {
+    questDay: today(),
+    questKind: kind.id,
+    questProgress: 0,
+    questTarget: target,
+    questReward: target * kind.rewardPer,
+    questDone: false,
+  };
+  await tx
+    .update(coinAccount)
+    .set(next)
+    .where(eq(coinAccount.memberId, acc.memberId));
+  return { ...acc, ...next };
+}
+
+// Advances today's quest and pays it on completion. Returns a line for the result embed.
+async function advanceQuest(
+  tx: Tx,
+  id: string,
+  kind: string,
+): Promise<string | null> {
+  const acc = await ensureQuest(tx, await one(tx, id));
+  if (acc.questKind !== kind || acc.questDone) return null;
+  const progress = Math.min(acc.questTarget, acc.questProgress + 1);
+  const done = progress >= acc.questTarget;
+  await tx
+    .update(coinAccount)
+    .set({ questProgress: progress, questDone: done })
+    .where(eq(coinAccount.memberId, id));
+  if (!done) return `📜 Quest ${progress}/${acc.questTarget}`;
+  await addWallet(tx, id, acc.questReward);
+  return `📜 **QUEST COMPLETE** +${fmt(acc.questReward)} 🪙`;
+}
+
+function questLabel(acc: Account): string {
+  const kind = QUESTS.find((q) => q.id === acc.questKind);
+  if (!kind) return "No quest yet, play anything to get one.";
+  const state = acc.questDone
+    ? "✅ done"
+    : `${acc.questProgress}/${acc.questTarget}`;
+  return `${kind.label(acc.questTarget)} (${state}) for **${fmt(acc.questReward)}** 🪙`;
+}
+
+const RARITY_RANK: Record<Rarity, number> = {
+  COMMON: 0,
+  UNCOMMON: 1,
+  RARE: 2,
+  EPIC: 3,
+  LEGENDARY: 4,
+};
+
+function pickRarity(): Rarity {
+  const total = SPECIES_RARITIES.reduce((s, r) => s + RARITY_WEIGHT[r], 0);
+  let pick = Math.random() * total;
+  for (const r of SPECIES_RARITIES)
+    if ((pick -= RARITY_WEIGHT[r]) < 0) return r;
+  return "COMMON";
+}
+
+const SPECIES_RARITIES: Rarity[] = [
+  "COMMON",
+  "UNCOMMON",
+  "RARE",
+  "EPIC",
+  "LEGENDARY",
+];
+
+const NON_LEGENDARY = SPECIES.filter((s) => s.rarity !== "LEGENDARY");
+
+async function aquariumRows(tx: Tx, id: string): Promise<AquariumRow[]> {
+  return tx.select().from(coinAquarium).where(eq(coinAquarium.memberId, id));
+}
+
+function hourlyIncome(species: string[]): number {
+  return species.reduce((sum, sid) => {
+    const s = SPECIES.find((x) => x.id === sid);
+    return sum + (s ? RARITY_INCOME[s.rarity] : 0);
+  }, 0);
+}
+
+function pendingIncome(acc: Account, perHour: number, now: number): number {
+  if (!acc.aquariumCollectedAt) return 0;
+  const hours = Math.min(
+    AQUARIUM_MAX_HOURS,
+    (now - acc.aquariumCollectedAt) / HOUR,
+  );
+  return Math.floor(hours * perHour);
+}
+
 export const CoinService = {
   async get(id: string): Promise<Account> {
-    return db.transaction((tx) => one(tx, id));
+    return db.transaction(async (tx) => ensureQuest(tx, await one(tx, id)));
+  },
+
+  // Takes a stake up front. False when the wallet can't cover it.
+  async debit(id: string, amount: number): Promise<boolean> {
+    return db.transaction(async (tx) => {
+      const acc = await one(tx, id);
+      if (amount <= 0 || acc.wallet < amount) return false;
+      await addWallet(tx, id, -amount);
+      return true;
+    });
+  },
+
+  async credit(
+    id: string,
+    amount: number,
+    quest?: string,
+  ): Promise<string | null> {
+    return db.transaction(async (tx) => {
+      await one(tx, id);
+      if (amount > 0) await addWallet(tx, id, amount);
+      return quest ? advanceQuest(tx, id, quest) : null;
+    });
   },
 
   async daily(id: string): Promise<CoinResult> {
@@ -94,24 +225,28 @@ export const CoinService = {
           `Your next daily is ready ${readyAt(next)}.`,
         );
       }
-      const streak =
-        now - acc.lastDailyAt <= STREAK_WINDOW ? acc.streak + 1 : 1;
+      // A missed day halves the streak instead of wiping it.
+      const kept = now - acc.lastDailyAt <= STREAK_WINDOW;
+      const streak = kept ? acc.streak + 1 : Math.floor(acc.streak / 2) + 1;
       const bonus = 20 * Math.min(streak - 1, STREAK_MAX_BONUS);
-      const reward = 100 + bonus;
-      const wallet = acc.wallet + reward;
+      const reward = (100 + bonus) * (weekendRush() ? RUSH_MULTIPLIER : 1);
       await tx
         .update(coinAccount)
-        .set({ wallet, streak, lastDailyAt: now })
+        .set({ wallet: acc.wallet + reward, streak, lastDailyAt: now })
         .where(eq(coinAccount.memberId, id));
+      const lost =
+        !kept && acc.streak > 1
+          ? `\nYou missed a day, so your streak dropped from ${acc.streak} to ${streak}.`
+          : "";
       return {
         ok: true,
         tone: streak > STREAK_MAX_BONUS ? "jackpot" : "win",
         title: `🎁 DAILY CLAIMED  +${fmt(reward)} 🪙`,
-        text: `${streakBar(streak)}\nStreak **${streak}** day${streak === 1 ? "" : "s"}. Come back within 48 hours to keep it going.`,
+        text: `${streakBar(streak)}\nStreak **${streak}** day${streak === 1 ? "" : "s"}. Come back within 48 hours to keep it going.${lost}${rushNote()}`,
         fields: [
           { name: "Base", value: "100" },
           { name: "Streak bonus", value: `+${fmt(bonus)}` },
-          { name: "Wallet", value: fmt(wallet) },
+          { name: "Wallet", value: fmt(acc.wallet + reward) },
         ],
       };
     });
@@ -120,36 +255,111 @@ export const CoinService = {
   async fish(id: string): Promise<CoinResult> {
     return db.transaction(async (tx) => {
       const acc = await one(tx, id);
+      const rod = RODS[acc.rod] ?? RODS[0]!;
       const now = Date.now();
-      const next = acc.lastFishAt + FISH_COOLDOWN;
+      const next = acc.lastFishAt + rod.cooldownMin * 60_000;
       if (next > now) {
         return refused(
           "⏳ The fish need a break",
-          `Cast again ${readyAt(next)}.`,
+          `Cast again ${readyAt(next)}. A better rod in /shop casts faster.`,
         );
       }
-      const total = CATCHES.reduce((s, c) => s + c.weight, 0);
-      let pick = Math.random() * total;
-      const caught = CATCHES.find((c) => (pick -= c.weight) < 0) ?? CATCHES[0]!;
-      const value = roll(caught.min, caught.max);
-      const wallet = acc.wallet + value;
+
+      const owned = new Set((await aquariumRows(tx, id)).map((r) => r.species));
+      const legendsOpen = NON_LEGENDARY.every((s) => owned.has(s.id));
+
+      let rarity = pickRarity();
+      const usedBait = acc.bait > 0;
+      if (usedBait) {
+        const second = pickRarity();
+        if (RARITY_RANK[second] > RARITY_RANK[rarity]) rarity = second;
+      }
+      const lines: string[] = [];
+      if (rarity === "LEGENDARY" && !legendsOpen) {
+        rarity = "EPIC";
+        lines.push(
+          "🌊 Something *enormous* tugged and slipped away. Legends only bite for anglers with a complete aquarium.",
+        );
+      }
+      const pool = SPECIES.filter((s) => s.rarity === rarity);
+      const species = pool[Math.floor(Math.random() * pool.length)]!;
+      const kg =
+        Math.round(
+          (species.minKg +
+            (species.maxKg - species.minKg) * Math.random() ** 2) *
+            100,
+        ) / 100;
+
       await tx
         .update(coinAccount)
-        .set({ wallet, lastFishAt: now })
+        .set({ lastFishAt: now, bait: usedBait ? acc.bait - 1 : acc.bait })
         .where(eq(coinAccount.memberId, id));
+
+      if (kg > rod.maxKg) {
+        return {
+          ok: true,
+          tone: "lose",
+          title: "💥 LINE SNAPPED",
+          text: `You hooked a **${kg} kg ${species.emoji} ${species.name}** (${species.rarity}) but your ${rod.name} only holds ${rod.maxKg} kg.\nUpgrade in /shop to land it next time.`,
+        };
+      }
+
+      const value =
+        Math.max(1, Math.round(kg * species.coinsPerKg)) *
+        (weekendRush() ? RUSH_MULTIPLIER : 1);
+      await addWallet(tx, id, value);
+
+      const grams = Math.round(kg * 1000);
+      await tx
+        .insert(coinAquarium)
+        .values({ memberId: id, species: species.id, bestGrams: grams })
+        .onConflictDoUpdate({
+          target: [coinAquarium.memberId, coinAquarium.species],
+          set: {
+            bestGrams: sql`greatest(${coinAquarium.bestGrams}, ${grams})`,
+            caught: sql`${coinAquarium.caught} + 1`,
+          },
+        });
+      if (!owned.has(species.id)) {
+        if (owned.size === 0) {
+          await tx
+            .update(coinAccount)
+            .set({ aquariumCollectedAt: now })
+            .where(eq(coinAccount.memberId, id));
+        }
+        lines.push(
+          `🆕 **NEW SPECIES** added to your /aquarium (${owned.size + 1}/${SPECIES.length})`,
+        );
+      }
+
+      const week = isoWeek();
+      const bounty = weeklyBounty(week);
+      if (
+        species.id === bounty.species.id &&
+        kg >= bounty.minKg &&
+        acc.bountyWeek !== week
+      ) {
+        await addWallet(tx, id, BOUNTY_REWARD);
+        await tx
+          .update(coinAccount)
+          .set({ bountyWeek: week })
+          .where(eq(coinAccount.memberId, id));
+        lines.push(`🎯 **WEEKLY BOUNTY CLAIMED** +${fmt(BOUNTY_REWARD)} 🪙`);
+      }
+      if (usedBait) lines.push(`🪱 Used 1 bait (${acc.bait - 1} left)`);
+      const quest = await advanceQuest(tx, id, "fish");
+      if (quest) lines.push(quest);
+
+      const big = rarity === "EPIC" || rarity === "LEGENDARY";
       return {
         ok: true,
-        tone:
-          caught.rarity === "LEGENDARY" || caught.rarity === "EPIC"
-            ? "jackpot"
-            : caught.rarity === "JUNK"
-              ? "lose"
-              : "win",
-        title: `🎣 ${caught.rarity} CATCH  +${fmt(value)} 🪙`,
-        text: `You reeled in **${caught.name}**.`,
+        tone: big ? "jackpot" : "win",
+        title: `🎣 ${rarity} CATCH  +${fmt(value)} 🪙`,
+        text: `You reeled in a **${kg} kg ${species.emoji} ${species.name}**.${lines.length ? `\n\n${lines.join("\n")}` : ""}${rushNote()}`,
         fields: [
+          { name: "Rod", value: rod.name },
           { name: "Worth", value: fmt(value) },
-          { name: "Wallet", value: fmt(wallet) },
+          { name: "Wallet", value: fmt(acc.wallet + value) },
         ],
       };
     });
@@ -170,22 +380,19 @@ export const CoinService = {
       }
       const landed = Math.random() < 0.5 ? "heads" : "tails";
       const won = landed === side;
-      const wallet = acc.wallet + (won ? bet : -bet);
-      await tx
-        .update(coinAccount)
-        .set({ wallet })
-        .where(eq(coinAccount.memberId, id));
+      await addWallet(tx, id, won ? bet : -bet);
+      const quest = won ? await advanceQuest(tx, id, "flipwin") : null;
       return {
         ok: true,
         tone: won ? (bet >= 1000 ? "jackpot" : "win") : "lose",
         title: won
           ? `${bet >= 1000 ? "🎰 JACKPOT" : "💰 YOU WIN"}  +${fmt(bet)} 🪙`
           : `💸 YOU LOSE  -${fmt(bet)} 🪙`,
-        text: `You called **${side}**, the 🪙 landed on **${landed}**.`,
+        text: `You called **${side}**, the 🪙 landed on **${landed}**.${quest ? `\n${quest}` : ""}`,
         fields: [
           { name: "Bet", value: fmt(bet) },
           { name: "Payout", value: won ? fmt(bet * 2) : "0" },
-          { name: "Wallet", value: fmt(wallet) },
+          { name: "Wallet", value: fmt(acc.wallet + (won ? bet : -bet)) },
         ],
       };
     });
@@ -219,8 +426,8 @@ export const CoinService = {
           ? `🏦 DEPOSITED ${fmt(n)} 🪙`
           : `👛 WITHDREW ${fmt(n)} 🪙`,
         text: toBank
-          ? "Locked in the vault, safe from robbers."
-          : "Back in your wallet. Careful, robbers can reach it there.",
+          ? "Locked in the vault, safe from heists."
+          : "Back in your wallet. Careful, heists can reach it there.",
         fields: [
           { name: "Wallet", value: fmt(wallet) },
           { name: "Bank", value: fmt(bank) },
@@ -229,76 +436,149 @@ export const CoinService = {
     });
   },
 
-  async rob(id: string, targetId: string): Promise<CoinResult> {
+  async buyRod(id: string): Promise<CoinResult> {
     return db.transaction(async (tx) => {
-      const rows = await lock(tx, [id, targetId]);
-      const me = rows.get(id);
-      const them = rows.get(targetId);
-      if (!me || !them) throw new Error("coin accounts missing after upsert");
-      const now = Date.now();
-      const next = me.lastRobAt + ROB_COOLDOWN;
-      if (next > now)
+      const acc = await one(tx, id);
+      const next = RODS[acc.rod + 1];
+      if (!next) {
         return refused(
-          "⏳ Lie low for a bit",
-          `You can rob again ${readyAt(next)}.`,
-        );
-      if (me.wallet < ROB_MIN_WALLET) {
-        return refused(
-          "Too broke to rob",
-          `You need at least **${ROB_MIN_WALLET}** coins in your wallet to try.`,
+          "🔱 Maxed out",
+          "You already wield the best rod in the sea.",
         );
       }
-      if (them.wallet < ROB_MIN_WALLET) {
+      if (acc.wallet < next.price) {
         return refused(
-          "Not worth it",
-          `<@${targetId}> has less than **${ROB_MIN_WALLET}** coins on them.`,
+          "Not enough coins",
+          `The ${next.name} costs **${fmt(next.price)}**, you have **${fmt(acc.wallet)}** in your wallet.`,
         );
       }
-
-      if (Math.random() < ROB_SUCCESS) {
-        const stolen = Math.floor((them.wallet * roll(10, 30)) / 100);
-        await tx
-          .update(coinAccount)
-          .set({ wallet: me.wallet + stolen, lastRobAt: now })
-          .where(eq(coinAccount.memberId, id));
-        await tx
-          .update(coinAccount)
-          .set({ wallet: them.wallet - stolen })
-          .where(eq(coinAccount.memberId, targetId));
-        return {
-          ok: true,
-          tone: "win",
-          title: `🦹 HEIST SUCCESS  +${fmt(stolen)} 🪙`,
-          text: `You cleaned out <@${targetId}> and got away clean.`,
-          fields: [
-            { name: "Stolen", value: fmt(stolen) },
-            { name: "Your wallet", value: fmt(me.wallet + stolen) },
-          ],
-        };
-      }
-      const fine = Math.min(
-        me.wallet,
-        Math.max(50, Math.floor(me.wallet / 10)),
-      );
       await tx
         .update(coinAccount)
-        .set({ wallet: me.wallet - fine, lastRobAt: now })
+        .set({ wallet: acc.wallet - next.price, rod: acc.rod + 1 })
         .where(eq(coinAccount.memberId, id));
-      await tx
-        .update(coinAccount)
-        .set({ wallet: them.wallet + fine })
-        .where(eq(coinAccount.memberId, targetId));
       return {
         ok: true,
-        tone: "lose",
-        title: `🚨 BUSTED  -${fmt(fine)} 🪙`,
-        text: `<@${targetId}> caught you red handed. You paid them **${fmt(fine)}** coins to walk away.`,
+        tone: "jackpot",
+        title: `🎣 NEW ROD  ${next.name}`,
+        text: `Holds up to **${fmt(next.maxKg)} kg** and casts every **${next.cooldownMin} min**.`,
+        fields: [{ name: "Wallet", value: fmt(acc.wallet - next.price) }],
+      };
+    });
+  },
+
+  async buyBait(id: string, count: number): Promise<CoinResult> {
+    return db.transaction(async (tx) => {
+      const acc = await one(tx, id);
+      const cost = count * BAIT_PRICE;
+      if (acc.wallet < cost) {
+        return refused(
+          "Not enough coins",
+          `${count} bait costs **${fmt(cost)}**, you have **${fmt(acc.wallet)}** in your wallet.`,
+        );
+      }
+      await tx
+        .update(coinAccount)
+        .set({ wallet: acc.wallet - cost, bait: acc.bait + count })
+        .where(eq(coinAccount.memberId, id));
+      return {
+        ok: true,
+        tone: "info",
+        title: `🪱 BOUGHT ${count} BAIT`,
+        text: "Each cast uses one and rolls the catch twice, keeping the rarer fish.",
         fields: [
-          { name: "Fine", value: fmt(fine) },
-          { name: "Your wallet", value: fmt(me.wallet - fine) },
+          { name: "Bait", value: fmt(acc.bait + count) },
+          { name: "Wallet", value: fmt(acc.wallet - cost) },
         ],
       };
     });
+  },
+
+  async aquarium(id: string): Promise<{
+    acc: Account;
+    rows: AquariumRow[];
+    perHour: number;
+    pending: number;
+  }> {
+    return db.transaction(async (tx) => {
+      const acc = await one(tx, id);
+      const rows = await aquariumRows(tx, id);
+      const perHour = hourlyIncome(rows.map((r) => r.species));
+      return {
+        acc,
+        rows,
+        perHour,
+        pending: pendingIncome(acc, perHour, Date.now()),
+      };
+    });
+  },
+
+  async collect(id: string): Promise<CoinResult> {
+    return db.transaction(async (tx) => {
+      const acc = await one(tx, id);
+      const rows = await aquariumRows(tx, id);
+      const now = Date.now();
+      const pending = pendingIncome(
+        acc,
+        hourlyIncome(rows.map((r) => r.species)),
+        now,
+      );
+      if (pending <= 0) {
+        return refused(
+          "🐠 Nothing to collect",
+          "Your aquarium earns coins every hour. Catch more species to earn faster.",
+        );
+      }
+      await tx
+        .update(coinAccount)
+        .set({ wallet: acc.wallet + pending, aquariumCollectedAt: now })
+        .where(eq(coinAccount.memberId, id));
+      return {
+        ok: true,
+        tone: "win",
+        title: `🐠 AQUARIUM PAYOUT  +${fmt(pending)} 🪙`,
+        text: "Visitors paid to see your fish. It fills up again over the next 24 hours.",
+        fields: [{ name: "Wallet", value: fmt(acc.wallet + pending) }],
+      };
+    });
+  },
+
+  questLabel,
+
+  // Pays the crew of a successful heist, or fines a failed one, in one transaction.
+  async settleHeist(
+    crew: string[],
+    targetId: string,
+    success: boolean,
+  ): Promise<{ total: number; each: number }> {
+    return db.transaction(async (tx) => {
+      const rows = await lock(tx, [...crew, targetId]);
+      const target = rows.get(targetId);
+      if (!target) throw new Error("heist target missing");
+      if (success) {
+        const each = Math.floor(
+          (target.wallet * roll(20, 40)) / 100 / crew.length,
+        );
+        await addWallet(tx, targetId, -each * crew.length);
+        for (const id of crew) {
+          await addWallet(tx, id, each);
+          if (crew.length > 1) await advanceQuest(tx, id, "heist");
+        }
+        return { total: each * crew.length, each };
+      }
+      let paid = 0;
+      for (const id of crew) {
+        const fine = Math.min(rows.get(id)?.wallet ?? 0, HEIST_FINE);
+        await addWallet(tx, id, -fine);
+        if (crew.length > 1) await advanceQuest(tx, id, "heist");
+        paid += fine;
+      }
+      await addWallet(tx, targetId, paid);
+      return { total: paid, each: HEIST_FINE };
+    });
+  },
+
+  async wallet(id: string): Promise<number> {
+    return db.transaction(async (tx) => (await one(tx, id)).wallet);
   },
 
   async top(
