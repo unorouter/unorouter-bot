@@ -64,6 +64,7 @@ export type ConnectResult =
       status: typeof ConnectStatus.Connected;
       bonusGranted: boolean;
       dollars: number;
+      sharedNetwork?: boolean;
     };
 
 export class GrantService {
@@ -474,7 +475,8 @@ export class GrantService {
       return {
         status: ConnectStatus.Connected,
         bonusGranted: false,
-        dollars: 0
+        dollars: 0,
+        sharedNetwork: Boolean(result.ipDuplicate)
       };
     }
     return {

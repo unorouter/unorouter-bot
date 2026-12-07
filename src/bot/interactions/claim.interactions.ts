@@ -60,9 +60,13 @@ export class ClaimInteractions {
         await interaction.editReply(
           `Linked! You received the connected role and a one-time **$${formatDollars(result.dollars)}** balance bonus. Thanks for joining!`,
         );
+      } else if (result.sharedNetwork) {
+        await interaction.editReply(
+          "Linked, the connected role is set. The bonus is blocked because your account was registered from the same network as another account. If that's family or friends on your wifi, open a ticket.",
+        );
       } else {
         await interaction.editReply(
-          "Linked! You already claimed your bonus - the connected role is set.",
+          "Linked! You already claimed your bonus, the connected role is set.",
         );
       }
     } catch (err) {
