@@ -6,6 +6,29 @@ import {
 } from "@/shared/ai/attachment-processor";
 import type { MessageContext, ReplyContext } from "@/types";
 
+// Most bot posts are embed only, so the plain content alone would be empty.
+function renderBotMessage(message: Message): string {
+  const parts: string[] = [];
+  if (message.content) parts.push(message.content);
+  for (const embed of message.embeds) {
+    if (embed.author?.name) parts.push(`[shown for ${embed.author.name}]`);
+    if (embed.title) parts.push(embed.title);
+    if (embed.description) parts.push(embed.description);
+    for (const field of embed.fields)
+      parts.push(`${field.name}: ${field.value}`);
+    if (embed.footer?.text) parts.push(embed.footer.text);
+  }
+  const buttons: string[] = [];
+  for (const row of message.components) {
+    if (!("components" in row)) continue;
+    for (const c of row.components) {
+      if ("label" in c && c.label) buttons.push(c.label);
+    }
+  }
+  if (buttons.length) parts.push(`[buttons: ${buttons.join(", ")}]`);
+  return parts.join("\n");
+}
+
 export class AiContextService {
   static async getReplyContext(message: Message): Promise<ReplyContext> {
     if (!message.reference) {
@@ -32,10 +55,9 @@ export class AiContextService {
         };
       }
 
+      const rendered = renderBotMessage(repliedMessage);
       const botContent =
-        repliedMessage.content.length > 500
-          ? repliedMessage.content.substring(0, 500) + "..."
-          : repliedMessage.content;
+        rendered.length > 1500 ? rendered.substring(0, 1500) + "..." : rendered;
 
       return {
         replyContext: `\n\nUser is asking about this bot message:\n"${botContent}"`,
