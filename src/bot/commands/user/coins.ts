@@ -462,6 +462,46 @@ export class CoinsCommand {
   }
 
   @Slash({
+    name: "pay",
+    description: "Send coins to another member",
+    dmPermission: false,
+  })
+  async pay(
+    @SlashOption({
+      name: "user",
+      description: "Who gets the coins",
+      required: true,
+      type: ApplicationCommandOptionType.User,
+    })
+    user: User,
+    @SlashOption({
+      name: "amount",
+      description: "Coins to send",
+      required: true,
+      minValue: 1,
+      type: ApplicationCommandOptionType.Integer,
+    })
+    amount: number,
+    interaction: CommandInteraction,
+  ) {
+    if (!(await inGamesChannel(interaction))) return;
+    if (user.bot || user.id === interaction.user.id) {
+      await answer(interaction, {
+        ok: false,
+        tone: "info",
+        title: "🙃 Nice try",
+        text: "Pick someone else to pay.",
+      });
+      return;
+    }
+    await answer(
+      interaction,
+      await CoinService.pay(interaction.user.id, user.id, amount),
+      [user.id],
+    );
+  }
+
+  @Slash({
     name: "rich",
     description: "Richest coin holders",
     dmPermission: false,

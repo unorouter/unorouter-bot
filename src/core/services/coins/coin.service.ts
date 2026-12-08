@@ -22,6 +22,8 @@ const STREAK_WINDOW = 48 * HOUR;
 const STREAK_MAX_BONUS = 10;
 const AQUARIUM_MAX_HOURS = 24;
 const HEIST_FINE = 150;
+// Caps how fast alts can funnel coins into one main.
+const PAY_DAILY_LIMIT = 5_000;
 
 type Account = typeof coinAccount.$inferSelect;
 type AquariumRow = typeof coinAquarium.$inferSelect;
@@ -431,6 +433,50 @@ export const CoinService = {
         fields: [
           { name: "Wallet", value: fmt(wallet) },
           { name: "Bank", value: fmt(bank) },
+        ],
+      };
+    });
+  },
+
+  async pay(from: string, to: string, amount: number): Promise<CoinResult> {
+    return db.transaction(async (tx) => {
+      const rows = await lock(tx, [from, to]);
+      const me = rows.get(from);
+      if (!me) throw new Error("coin account missing after upsert");
+      const sentToday = me.payDay === today() ? me.paidToday : 0;
+      const left = PAY_DAILY_LIMIT - sentToday;
+      if (amount > left) {
+        return refused(
+          "📤 Daily send limit",
+          `You can send **${fmt(PAY_DAILY_LIMIT)}** 🪙 a day and have **${fmt(Math.max(0, left))}** left today.`,
+        );
+      }
+      if (amount > me.wallet) {
+        return refused(
+          "Not enough coins",
+          `You only have **${fmt(me.wallet)}** 🪙 in your wallet.`,
+        );
+      }
+      await tx
+        .update(coinAccount)
+        .set({
+          wallet: me.wallet - amount,
+          payDay: today(),
+          paidToday: sentToday + amount,
+        })
+        .where(eq(coinAccount.memberId, from));
+      await addWallet(tx, to, amount);
+      return {
+        ok: true,
+        tone: "win",
+        title: `💸 SENT ${fmt(amount)} 🪙`,
+        text: `<@${from}> sent **${fmt(amount)}** 🪙 to <@${to}>.`,
+        fields: [
+          { name: "Your wallet", value: fmt(me.wallet - amount) },
+          {
+            name: "Sent today",
+            value: `${fmt(sentToday + amount)}/${fmt(PAY_DAILY_LIMIT)}`,
+          },
         ],
       };
     });

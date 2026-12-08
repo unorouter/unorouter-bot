@@ -717,6 +717,8 @@ export const coinAccount = pgTable("coin_accounts", {
   questReward: integer("quest_reward").default(0).notNull(),
   questDone: boolean("quest_done").default(false).notNull(),
   bountyWeek: integer("bounty_week").default(0).notNull(),
+  payDay: text("pay_day").default("").notNull(),
+  paidToday: bigint("paid_today", { mode: "number" }).default(0).notNull(),
   createdAt: createdAt(),
 });
 
