@@ -1,6 +1,6 @@
 import { CoinDropService } from "@/core/services/coins/coin-drop.service";
 import { CoinService, fmt, roll } from "@/core/services/coins/coin.service";
-import { inGamesChannel, sendRefusal } from "@/core/utils/coins.utils";
+import { asUser, inGamesChannel, sendRefusal } from "@/core/utils/coins.utils";
 import {
   ButtonIdBuilder,
   ButtonIdPattern,
@@ -14,6 +14,7 @@ import {
   ButtonStyle,
   CommandInteraction,
   EmbedBuilder,
+  GuildMember,
   MessageFlags,
   User,
 } from "discord.js";
@@ -385,10 +386,11 @@ export class CoinGamesCommand {
       required: true,
       type: ApplicationCommandOptionType.User,
     })
-    target: User,
+    picked: User | GuildMember,
     interaction: CommandInteraction,
   ) {
     if (!(await inGamesChannel(interaction))) return;
+    const target = asUser(picked);
     const leader = interaction.user.id;
     const now = Date.now();
     if (target.bot || target.id === leader) {

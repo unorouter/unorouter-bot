@@ -4,7 +4,9 @@ import { findTextChannel } from "@/shared/utils/channel.utils";
 import {
   ButtonInteraction,
   CommandInteraction,
+  GuildMember,
   MessageFlags,
+  User,
 } from "discord.js";
 
 const GAMES_CHANNEL = "games";
@@ -42,4 +44,9 @@ export async function sendRefusal(
   text: string,
 ): Promise<void> {
   await answer(interaction, { ok: false, tone: "info", title, text });
+}
+
+// discordx resolves a user option to a GuildMember when it can, and a member has no .bot flag.
+export function asUser(picked: User | GuildMember): User {
+  return picked instanceof GuildMember ? picked.user : picked;
 }

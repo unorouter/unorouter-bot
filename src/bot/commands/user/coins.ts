@@ -15,7 +15,7 @@ import {
   fmt,
   type CoinResult,
 } from "@/core/services/coins/coin.service";
-import { answer, inGamesChannel } from "@/core/utils/coins.utils";
+import { answer, asUser, inGamesChannel } from "@/core/utils/coins.utils";
 import {
   ButtonIdBuilder,
   ButtonIdPattern,
@@ -29,6 +29,7 @@ import {
   ButtonStyle,
   CommandInteraction,
   EmbedBuilder,
+  GuildMember,
   MessageFlags,
   User,
 } from "discord.js";
@@ -134,11 +135,11 @@ export class CoinsCommand {
       required: false,
       type: ApplicationCommandOptionType.User,
     })
-    user: User | undefined,
+    picked: User | GuildMember | undefined,
     interaction: CommandInteraction,
   ) {
     if (!(await inGamesChannel(interaction))) return;
-    const target = user ?? interaction.user;
+    const target = picked ? asUser(picked) : interaction.user;
     const view = await CoinService.aquarium(target.id);
     const acc = view.acc;
     const embed = new EmbedBuilder()
@@ -232,11 +233,11 @@ export class CoinsCommand {
       required: false,
       type: ApplicationCommandOptionType.User,
     })
-    user: User | undefined,
+    picked: User | GuildMember | undefined,
     interaction: CommandInteraction,
   ) {
     if (!(await inGamesChannel(interaction))) return;
-    const target = user ?? interaction.user;
+    const target = picked ? asUser(picked) : interaction.user;
     const view = await CoinService.aquarium(target.id);
     const owned = new Map(view.rows.map((r) => [r.species, r]));
     const lines = SPECIES.map((s) => {
@@ -473,7 +474,7 @@ export class CoinsCommand {
       required: true,
       type: ApplicationCommandOptionType.User,
     })
-    user: User,
+    picked: User | GuildMember,
     @SlashOption({
       name: "amount",
       description: "Coins to send",
@@ -485,6 +486,7 @@ export class CoinsCommand {
     interaction: CommandInteraction,
   ) {
     if (!(await inGamesChannel(interaction))) return;
+    const user = asUser(picked);
     if (user.bot || user.id === interaction.user.id) {
       await answer(interaction, {
         ok: false,
