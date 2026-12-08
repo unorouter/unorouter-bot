@@ -25,9 +25,9 @@ const HEIST_FINE = 150;
 // Caps how fast alts can funnel coins into one main.
 const PAY_DAILY_LIMIT = 5_000;
 
-type Account = typeof coinAccount.$inferSelect;
+export type Account = typeof coinAccount.$inferSelect;
 type AquariumRow = typeof coinAquarium.$inferSelect;
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export type CoinTone = "win" | "lose" | "jackpot" | "info";
 
@@ -53,7 +53,7 @@ export function readyAt(ms: number): string {
   return `<t:${Math.floor(ms / 1000)}:R>`;
 }
 
-function today(): string {
+export function today(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
@@ -66,7 +66,10 @@ function streakBar(streak: number): string {
   return `${"🔥".repeat(filled)}${"⬛".repeat(STREAK_MAX_BONUS + 1 - filled)}`;
 }
 
-async function lock(tx: Tx, ids: string[]): Promise<Map<string, Account>> {
+export async function lock(
+  tx: Tx,
+  ids: string[],
+): Promise<Map<string, Account>> {
   const unique = [...new Set(ids)].sort();
   await tx
     .insert(coinAccount)
@@ -82,13 +85,17 @@ async function lock(tx: Tx, ids: string[]): Promise<Map<string, Account>> {
   return new Map(rows.map((r) => [r.memberId, r]));
 }
 
-async function one(tx: Tx, id: string): Promise<Account> {
+export async function one(tx: Tx, id: string): Promise<Account> {
   const row = (await lock(tx, [id])).get(id);
   if (!row) throw new Error(`coin account ${id} missing after upsert`);
   return row;
 }
 
-async function addWallet(tx: Tx, id: string, delta: number): Promise<void> {
+export async function addWallet(
+  tx: Tx,
+  id: string,
+  delta: number,
+): Promise<void> {
   await tx
     .update(coinAccount)
     .set({ wallet: sql`${coinAccount.wallet} + ${delta}` })
@@ -116,7 +123,7 @@ async function ensureQuest(tx: Tx, acc: Account): Promise<Account> {
 }
 
 // Advances today's quest and pays it on completion. Returns a line for the result embed.
-async function advanceQuest(
+export async function advanceQuest(
   tx: Tx,
   id: string,
   kind: string,

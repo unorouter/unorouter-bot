@@ -719,6 +719,12 @@ export const coinAccount = pgTable("coin_accounts", {
   bountyWeek: integer("bounty_week").default(0).notNull(),
   payDay: text("pay_day").default("").notNull(),
   paidToday: bigint("paid_today", { mode: "number" }).default(0).notNull(),
+  team: text("team").default("").notNull(),
+  crates: integer("crates").default(0).notNull(),
+  lastHuntAt: bigint("last_hunt_at", { mode: "number" }).default(0).notNull(),
+  lastBattleAt: bigint("last_battle_at", { mode: "number" })
+    .default(0)
+    .notNull(),
   createdAt: createdAt(),
 });
 
@@ -739,6 +745,44 @@ export const coinAquarium = pgTable(
     ),
   ],
 );
+
+export const coinCreature = pgTable(
+  "coin_creatures",
+  {
+    id: serial("id").primaryKey(),
+    memberId: text("member_id").notNull(),
+    creature: text("creature").notNull(),
+    count: integer("count").default(1).notNull(),
+    xp: integer("xp").default(0).notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_coin_creatures_member_creature").on(
+      table.memberId,
+      table.creature,
+    ),
+  ],
+);
+
+// One row per member per lottery day (UTC date).
+export const coinLotteryTicket = pgTable(
+  "coin_lottery_tickets",
+  {
+    id: serial("id").primaryKey(),
+    day: text("day").notNull(),
+    memberId: text("member_id").notNull(),
+    tickets: integer("tickets").default(0).notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_coin_lottery_day_member").on(table.day, table.memberId),
+  ],
+);
+
+export const coinLotteryDraw = pgTable("coin_lottery_draws", {
+  day: text("day").primaryKey(),
+  winnerId: text("winner_id"),
+  pot: bigint("pot", { mode: "number" }).default(0).notNull(),
+  createdAt: createdAt(),
+});
 
 // --- Reward domain ---
 

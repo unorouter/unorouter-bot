@@ -226,6 +226,20 @@ export const QUESTS: QuestKind[] = [
     max: 5,
     rewardPer: 60,
   },
+  {
+    id: "hunt",
+    label: (n) => `Go hunting ${n} times`,
+    min: 4,
+    max: 8,
+    rewardPer: 60,
+  },
+  {
+    id: "battle",
+    label: (n) => `Win ${n} battles`,
+    min: 2,
+    max: 4,
+    rewardPer: 120,
+  },
 ];
 
 export const BOUNTY_REWARD = 2_500;
@@ -265,3 +279,180 @@ export function weekendRush(now = new Date()): boolean {
 }
 
 export const RUSH_MULTIPLIER = 2;
+
+export type Creature = {
+  id: string;
+  name: string;
+  emoji: string;
+  rarity: Rarity;
+  hp: number;
+  atk: number;
+};
+
+export const CREATURES: Creature[] = [
+  {
+    id: "mossmouse",
+    name: "Moss Mouse",
+    emoji: "🐭",
+    rarity: "COMMON",
+    hp: 28,
+    atk: 6,
+  },
+  {
+    id: "puddlefrog",
+    name: "Puddle Frog",
+    emoji: "🐸",
+    rarity: "COMMON",
+    hp: 32,
+    atk: 5,
+  },
+  {
+    id: "bramblehare",
+    name: "Bramble Hare",
+    emoji: "🐇",
+    rarity: "COMMON",
+    hp: 26,
+    atk: 7,
+  },
+  {
+    id: "pebblecrab",
+    name: "Pebble Crab",
+    emoji: "🦀",
+    rarity: "COMMON",
+    hp: 36,
+    atk: 4,
+  },
+  {
+    id: "emberfox",
+    name: "Ember Fox",
+    emoji: "🦊",
+    rarity: "UNCOMMON",
+    hp: 38,
+    atk: 9,
+  },
+  {
+    id: "thornboar",
+    name: "Thorn Boar",
+    emoji: "🐗",
+    rarity: "UNCOMMON",
+    hp: 46,
+    atk: 7,
+  },
+  {
+    id: "mistowl",
+    name: "Mist Owl",
+    emoji: "🦉",
+    rarity: "UNCOMMON",
+    hp: 36,
+    atk: 9,
+  },
+  {
+    id: "staticbee",
+    name: "Static Bee",
+    emoji: "🐝",
+    rarity: "UNCOMMON",
+    hp: 30,
+    atk: 11,
+  },
+  {
+    id: "stormwolf",
+    name: "Storm Wolf",
+    emoji: "🐺",
+    rarity: "RARE",
+    hp: 54,
+    atk: 12,
+  },
+  {
+    id: "crystalturtle",
+    name: "Crystal Turtle",
+    emoji: "🐢",
+    rarity: "RARE",
+    hp: 70,
+    atk: 8,
+  },
+  {
+    id: "shadepanther",
+    name: "Shade Panther",
+    emoji: "🐆",
+    rarity: "RARE",
+    hp: 48,
+    atk: 14,
+  },
+  {
+    id: "volttiger",
+    name: "Volt Tiger",
+    emoji: "🐅",
+    rarity: "EPIC",
+    hp: 74,
+    atk: 16,
+  },
+  {
+    id: "frostbear",
+    name: "Frost Bear",
+    emoji: "🐻",
+    rarity: "EPIC",
+    hp: 90,
+    atk: 12,
+  },
+  {
+    id: "skyserpent",
+    name: "Sky Serpent",
+    emoji: "🐍",
+    rarity: "EPIC",
+    hp: 66,
+    atk: 18,
+  },
+  {
+    id: "sundragon",
+    name: "Sun Dragon",
+    emoji: "🐉",
+    rarity: "LEGENDARY",
+    hp: 110,
+    atk: 22,
+  },
+  {
+    id: "gloomunicorn",
+    name: "Gloom Unicorn",
+    emoji: "🦄",
+    rarity: "LEGENDARY",
+    hp: 95,
+    atk: 25,
+  },
+];
+
+export const CREATURE_WEIGHT: Record<Rarity, number> = {
+  COMMON: 60,
+  UNCOMMON: 25,
+  RARE: 10,
+  EPIC: 4,
+  LEGENDARY: 1,
+};
+
+export const CREATURE_SELL: Record<Rarity, number> = {
+  COMMON: 5,
+  UNCOMMON: 20,
+  RARE: 80,
+  EPIC: 300,
+  LEGENDARY: 1_500,
+};
+
+export const RARITIES: Rarity[] = [
+  "COMMON",
+  "UNCOMMON",
+  "RARE",
+  "EPIC",
+  "LEGENDARY",
+];
+
+export function creatureLevel(xp: number): number {
+  return Math.floor(Math.sqrt(xp / 20)) + 1;
+}
+
+export function creatureStats(
+  c: Creature,
+  xp: number,
+): { hp: number; atk: number; level: number } {
+  const level = creatureLevel(xp);
+  const mult = 1 + 0.08 * (level - 1);
+  return { hp: Math.round(c.hp * mult), atk: Math.round(c.atk * mult), level };
+}
