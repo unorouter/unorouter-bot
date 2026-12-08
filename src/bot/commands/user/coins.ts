@@ -1,6 +1,7 @@
 import { coinEmbed, flipAgainRow, spinEmbed } from "@/core/embeds/coins.embed";
 import {
   BAIT_PRICE,
+  CREATURES,
   RARITY_INCOME,
   RODS,
   RUSH_MULTIPLIER,
@@ -16,6 +17,11 @@ import {
   type CoinResult,
 } from "@/core/services/coins/coin.service";
 import { answer, asUser, inGamesChannel } from "@/core/utils/coins.utils";
+import {
+  CreatureService,
+  creatureById,
+} from "@/core/services/coins/creature.service";
+import { LotteryService } from "@/core/services/coins/lottery.service";
 import {
   ButtonIdBuilder,
   ButtonIdPattern,
@@ -140,8 +146,16 @@ export class CoinsCommand {
   ) {
     if (!(await inGamesChannel(interaction))) return;
     const target = picked ? asUser(picked) : interaction.user;
-    const view = await CoinService.aquarium(target.id);
+    const [view, zoo, lottery] = await Promise.all([
+      CoinService.aquarium(target.id),
+      CreatureService.zoo(target.id),
+      LotteryService.status(target.id),
+    ]);
     const acc = view.acc;
+    const team = zoo.team
+      .map((r) => creatureById(r.creature)?.emoji)
+      .filter(Boolean)
+      .join(" ");
     const embed = new EmbedBuilder()
       .setColor(0xd500f9)
       .setAuthor({
@@ -165,7 +179,17 @@ export class CoinsCommand {
           inline: true,
         },
         { name: "🪱 Bait", value: fmt(acc.bait), inline: true },
-      );
+        {
+          name: "🦊 Zoo",
+          value: `${zoo.rows.length}/${CREATURES.length} creatures`,
+          inline: true,
+        },
+        { name: "⚔️ Team", value: team || "none yet", inline: true },
+        { name: "📦 Crates", value: fmt(zoo.crates), inline: true },
+      )
+      .setFooter({
+        text: `🎟️ ${lottery.mine} lottery ticket${lottery.mine === 1 ? "" : "s"} today, /checklist for what's ready`,
+      });
     await interaction.reply({
       embeds: [embed],
       allowedMentions: { parse: [] },
