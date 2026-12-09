@@ -244,9 +244,7 @@ export class AiChatService {
 
     // Normalize AI-tell punctuation to plain ASCII so replies read like a
     // person typed them: em/en dashes to " - ", ellipsis glyph to "...".
-    cleaned = cleaned
-      .replace(/\s*[—–]\s*/g, " - ")
-      .replace(/…/g, "...");
+    cleaned = cleaned.replace(/\s*[—–]\s*/g, " - ").replace(/…/g, "...");
 
     return cleaned.replace(/\n{3,}/g, "\n\n").trim();
   }
@@ -261,12 +259,15 @@ export class AiChatService {
     message: Message,
   ): Promise<string> {
     if (!text.includes(":") || !message.guild) return text;
-    // Cache can be empty right after a restart; fetch so shortcodes still resolve.
-    let emojis = message.guild.emojis.cache;
+    // Fresh every reply: emoji harvesting uploads and deletes emojis, and an empty
+    // or stale cache let raw :name: shortcodes through as plain text.
+    const fetched = await message.guild.emojis.fetch().catch(() => null);
+    const emojis = fetched ?? message.guild.emojis.cache;
     if (!emojis.size) {
-      emojis = await message.guild.emojis.fetch().catch(() => emojis);
+      logger.warn("Emoji list unavailable, stripping shortcodes", {
+        guild: message.guild.id,
+      });
     }
-    if (!emojis.size) return text;
 
     const byName = new Map(
       emojis.map((emoji) => [emoji.name?.toLowerCase() ?? "", emoji]),
@@ -274,25 +275,29 @@ export class AiChatService {
 
     let out = text.replace(
       /<(a?):([a-zA-Z0-9_]+):(\d+)>/g,
-      (full, _a, name, id) => {
-        const emoji = emojis.get(id);
-        if (!emoji) return full;
-        return `<${emoji.animated ? "a" : ""}:${emoji.name ?? name}:${id}>`;
+      (full, _a, name: string, id: string) => {
+        const emoji = emojis.get(id) ?? byName.get(name.toLowerCase());
+        if (!emoji) return emojis.size ? "" : full;
+        return `<${emoji.animated ? "a" : ""}:${emoji.name ?? name}:${emoji.id}>`;
       },
     );
 
-    // Bare `:name:` shortcodes not already part of a full `<...:id>` tag.
-    // Real ones become the full tag; the rest are hallucinated emojis the model
-    // invented (never returned by getServerExpressions), so drop them entirely.
-    out = out.replace(/(^|[^<\w]):([a-zA-Z0-9_]+):(?!\d)/g, (full, pre, name) => {
-      const emoji = byName.get(name.toLowerCase());
-      if (emoji) {
-        return `${pre}<${emoji.animated ? "a" : ""}:${emoji.name}:${emoji.id}>`;
-      }
-      return pre;
-    });
+    // Bare `:name:` shortcodes not already part of a full `<...:id>` tag. Real
+    // ones become the full tag, the rest are invented by the model and dropped.
+    out = out.replace(
+      /(?<![<\w]):([a-zA-Z0-9_]+):(?!\d)/g,
+      (_full, name: string) => {
+        const emoji = byName.get(name.toLowerCase());
+        return emoji
+          ? `<${emoji.animated ? "a" : ""}:${emoji.name}:${emoji.id}>`
+          : "";
+      },
+    );
 
-    return out.replace(/[ \t]{2,}/g, " ").replace(/ +([.,!?])/g, "$1").trim();
+    return out
+      .replace(/[ \t]{2,}/g, " ")
+      .replace(/ +([.,!?])/g, "$1")
+      .trim();
   }
 
   private static extractGifFromSteps(steps: any[]): string | null {
