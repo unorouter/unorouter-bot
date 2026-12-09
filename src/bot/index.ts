@@ -18,6 +18,7 @@ import "./events/thread-delete";
 // Commands - User
 import "./commands/user/coin-casino";
 import "./commands/user/coin-creatures";
+import "./commands/user/coin-earn";
 import "./commands/user/coin-games";
 import "./commands/user/coin-market";
 import "./commands/user/coins";

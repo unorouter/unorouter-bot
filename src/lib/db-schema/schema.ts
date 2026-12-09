@@ -726,6 +726,12 @@ export const coinAccount = pgTable("coin_accounts", {
   lastWeeklyAt: bigint("last_weekly_at", { mode: "number" })
     .default(0)
     .notNull(),
+  lastDigAt: bigint("last_dig_at", { mode: "number" }).default(0).notNull(),
+  lastWorkAt: bigint("last_work_at", { mode: "number" }).default(0).notNull(),
+  lastBegAt: bigint("last_beg_at", { mode: "number" }).default(0).notNull(),
+  lastSearchAt: bigint("last_search_at", { mode: "number" })
+    .default(0)
+    .notNull(),
   crates: integer("crates").default(0).notNull(),
   lastHuntAt: bigint("last_hunt_at", { mode: "number" }).default(0).notNull(),
   lastBattleAt: bigint("last_battle_at", { mode: "number" })

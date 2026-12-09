@@ -11,6 +11,7 @@ import {
   CreatureService,
   creatureById,
 } from "@/core/services/coins/creature.service";
+import { EARN_COOLDOWN } from "@/core/services/coins/earn.service";
 import { LotteryService } from "@/core/services/coins/lottery.service";
 import {
   answer,
@@ -427,6 +428,11 @@ export class CoinCreaturesCommand {
       `📜 /quest  ${acc.questDone ? "✅ done" : `${acc.questProgress}/${acc.questTarget}`}`,
       `🎣 /fish  ${ready(acc.lastFishAt + rod.cooldownMin * 60_000)}`,
       `🏹 /hunt  ${ready(acc.lastHuntAt + 90_000)}`,
+      `⛏️ /dig  ${ready(acc.lastDigAt + EARN_COOLDOWN.dig)}`,
+      `💼 /work  ${ready(acc.lastWorkAt + EARN_COOLDOWN.work)}`,
+      `🔍 /search  ${ready(acc.lastSearchAt + EARN_COOLDOWN.search)}`,
+      `🥺 /beg  ${ready(acc.lastBegAt + EARN_COOLDOWN.beg)}`,
+      `📅 /weekly  ${ready(acc.lastWeeklyAt + 7 * 24 * 3_600_000)}`,
       `⚔️ /battle  ${ready(acc.lastBattleAt + 120_000)}`,
       `🐠 /aquarium  ${aquarium.pending > 0 ? `💰 ${fmt(aquarium.pending)} to collect` : "nothing yet"}`,
       `📦 /crate  ${acc.crates ? `${acc.crates} to open` : "none"}`,
