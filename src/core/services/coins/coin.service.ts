@@ -1,5 +1,10 @@
 import { db } from "@/lib/db";
-import { coinAccount, coinAquarium } from "@/lib/db-schema";
+import {
+  coinAccount,
+  coinAquarium,
+  coinHolding,
+  coinStock,
+} from "@/lib/db-schema";
 import {
   BAIT_PRICE,
   BOUNTY_REWARD,
@@ -637,7 +642,9 @@ export const CoinService = {
   async top(
     limit: number,
   ): Promise<Array<{ memberId: string; total: number }>> {
-    const total = sql<number>`(${coinAccount.wallet} + ${coinAccount.bank})::float8`;
+    // Shares count at today's price, so investors rank by what they could cash out.
+    const stocks = sql<number>`coalesce((select sum(${coinHolding.shares} * ${coinStock.price}) from ${coinHolding} join ${coinStock} on ${coinStock.symbol} = ${coinHolding.symbol} where ${coinHolding.memberId} = ${coinAccount.memberId}), 0)`;
+    const total = sql<number>`floor(${coinAccount.wallet} + ${coinAccount.bank} + ${stocks})::float8`;
     return db
       .select({ memberId: coinAccount.memberId, total })
       .from(coinAccount)

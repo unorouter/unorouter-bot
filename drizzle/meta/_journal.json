@@ -113,6 +113,13 @@
       "when": 1796768480314,
       "tag": "0015_unique_dark_beast",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796833215942,
+      "tag": "0016_volatile_black_crow",
+      "breakpoints": true
     }
   ]
 }

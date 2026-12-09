@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
+  doublePrecision,
   index,
   integer,
   pgEnum,
@@ -783,6 +784,43 @@ export const coinLotteryDraw = pgTable("coin_lottery_draws", {
   pot: bigint("pot", { mode: "number" }).default(0).notNull(),
   createdAt: createdAt(),
 });
+
+// Play coin stock market. Prices are shared server wide and move on a timer.
+export const coinStock = pgTable("coin_stocks", {
+  symbol: text("symbol").primaryKey(),
+  price: doublePrecision("price").notNull(),
+  updatedAt: bigint("updated_at", { mode: "number" }).default(0).notNull(),
+});
+
+export const coinStockHistory = pgTable(
+  "coin_stock_history",
+  {
+    id: serial("id").primaryKey(),
+    symbol: text("symbol").notNull(),
+    price: doublePrecision("price").notNull(),
+    at: bigint("at", { mode: "number" }).notNull(),
+  },
+  (table) => [
+    index("idx_coin_stock_history_symbol_at").on(table.symbol, table.at),
+  ],
+);
+
+export const coinHolding = pgTable(
+  "coin_holdings",
+  {
+    id: serial("id").primaryKey(),
+    memberId: text("member_id").notNull(),
+    symbol: text("symbol").notNull(),
+    shares: integer("shares").default(0).notNull(),
+    avgCost: doublePrecision("avg_cost").default(0).notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_coin_holdings_member_symbol").on(
+      table.memberId,
+      table.symbol,
+    ),
+  ],
+);
 
 // --- Reward domain ---
 
