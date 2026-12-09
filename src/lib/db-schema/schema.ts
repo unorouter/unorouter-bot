@@ -721,6 +721,11 @@ export const coinAccount = pgTable("coin_accounts", {
   payDay: text("pay_day").default("").notNull(),
   paidToday: bigint("paid_today", { mode: "number" }).default(0).notNull(),
   team: text("team").default("").notNull(),
+  giftDay: text("gift_day").default("").notNull(),
+  giftsToday: integer("gifts_today").default(0).notNull(),
+  lastWeeklyAt: bigint("last_weekly_at", { mode: "number" })
+    .default(0)
+    .notNull(),
   crates: integer("crates").default(0).notNull(),
   lastHuntAt: bigint("last_hunt_at", { mode: "number" }).default(0).notNull(),
   lastBattleAt: bigint("last_battle_at", { mode: "number" })
@@ -799,6 +804,15 @@ export const coinStock = pgTable("coin_stocks", {
   symbol: text("symbol").primaryKey(),
   price: doublePrecision("price").notNull(),
   updatedAt: bigint("updated_at", { mode: "number" }).default(0).notNull(),
+});
+
+// Stocks founded by members. The built in ones live in code.
+export const coinCompany = pgTable("coin_companies", {
+  symbol: text("symbol").primaryKey(),
+  name: text("name").notNull(),
+  ownerId: text("owner_id").notNull(),
+  vol: doublePrecision("vol").notNull(),
+  createdAt: createdAt(),
 });
 
 export const coinStockHistory = pgTable(

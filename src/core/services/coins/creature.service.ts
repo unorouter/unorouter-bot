@@ -13,10 +13,12 @@ import {
   addWallet,
   advanceQuest,
   fmt,
+  lock,
   one,
   readyAt,
   refused,
   roll,
+  today,
   type CoinResult,
   type Tx,
 } from "@/core/services/coins/coin.service";
@@ -27,6 +29,7 @@ const BATTLE_COOLDOWN_MS = 2 * 60_000;
 const CRATE_CHANCE = 0.08;
 const TEAM_SIZE = 3;
 const MAX_ROUNDS = 20;
+const GIFTS_PER_DAY = 5;
 
 type Owned = typeof coinCreature.$inferSelect;
 export type Fighter = {
@@ -461,6 +464,60 @@ export const CreatureService = {
         tone: aWins ? "win" : "lose",
         title,
         text: lines.join("\n"),
+      };
+    });
+  },
+
+  // Gifts one duplicate. The giver always keeps one, and only so many a day.
+  async give(from: string, to: string, name: string): Promise<CoinResult> {
+    return db.transaction(async (tx) => {
+      const rows = await lock(tx, [from, to]);
+      const me = rows.get(from);
+      if (!me) throw new Error("coin account missing after upsert");
+      const giftsToday = me.giftDay === today() ? me.giftsToday : 0;
+      if (giftsToday >= GIFTS_PER_DAY) {
+        return refused(
+          "🎁 Gift limit",
+          `You can gift **${GIFTS_PER_DAY}** creatures a day.`,
+        );
+      }
+      const q = name.trim().toLowerCase().replace(/\s+/g, "");
+      const row = (await owned(tx, from)).find((r) => {
+        const c = byId(r.creature);
+        return (
+          c &&
+          (c.id === q || c.name.toLowerCase().replace(/\s+/g, "").includes(q))
+        );
+      });
+      const c = row ? byId(row.creature) : undefined;
+      if (!row || !c)
+        return refused(
+          "Not in your zoo",
+          `You don't own anything called **${name.trim()}**.`,
+        );
+      if (row.count < 2) {
+        return refused(
+          "Last one",
+          `You only have one ${label(c)}, gifts come from duplicates.`,
+        );
+      }
+      await tx
+        .update(coinCreature)
+        .set({ count: row.count - 1 })
+        .where(eq(coinCreature.id, row.id));
+      await addCreature(tx, to, c.id);
+      await tx
+        .update(coinAccount)
+        .set({ giftDay: today(), giftsToday: giftsToday + 1 })
+        .where(eq(coinAccount.memberId, from));
+      return {
+        ok: true,
+        tone: "win",
+        title: `🎁 GIFTED ${label(c)}`,
+        text: `<@${from}> gave <@${to}> a **${label(c)}** *(${c.rarity.toLowerCase()})*.`,
+        fields: [
+          { name: "Gifts today", value: `${giftsToday + 1}/${GIFTS_PER_DAY}` },
+        ],
       };
     });
   },

@@ -1,11 +1,17 @@
 import { db } from "@/lib/db";
-import { coinHolding, coinStock, coinStockHistory } from "@/lib/db-schema";
+import {
+  coinCompany,
+  coinHolding,
+  coinStock,
+  coinStockHistory,
+} from "@/lib/db-schema";
 import {
   addWallet,
   fmt,
   one,
   refused,
   type CoinResult,
+  type Tx,
 } from "@/core/services/coins/coin.service";
 import { logger } from "@/lib/logger";
 import { findTextChannel } from "@/shared/utils/channel.utils";
@@ -20,6 +26,8 @@ export type Company = {
   // Standard deviation and mean of one tick's log return; 144 ticks a day.
   vol: number;
   drift: number;
+  // Set on member founded companies, who earn half of every trade fee.
+  ownerId?: string;
 };
 
 export const COMPANIES: Company[] = [
@@ -87,8 +95,28 @@ const BAD_NEWS = [
   "gets hit by a lawsuit",
 ];
 
-export function bySymbol(symbol: string): Company | undefined {
-  return COMPANIES.find((c) => c.symbol === symbol.toUpperCase());
+const FOUNDED_START = 50;
+export const FOUND_PRICE = 25_000;
+const MAX_FOUNDED = 10;
+
+export async function allCompanies(): Promise<Company[]> {
+  const founded = await db.select().from(coinCompany);
+  return [
+    ...COMPANIES,
+    ...founded.map((c) => ({
+      symbol: c.symbol,
+      name: c.name,
+      emoji: "🏢",
+      start: FOUNDED_START,
+      vol: c.vol,
+      drift: 0,
+      ownerId: c.ownerId,
+    })),
+  ];
+}
+
+export async function bySymbol(symbol: string): Promise<Company | undefined> {
+  return (await allCompanies()).find((c) => c.symbol === symbol.toUpperCase());
 }
 
 function gauss(): number {
@@ -130,7 +158,7 @@ export function sparkline(points: number[]): string {
 async function prices(): Promise<Map<string, number>> {
   const rows = await db.select().from(coinStock);
   const map = new Map(rows.map((r) => [r.symbol, r.price]));
-  const missing = COMPANIES.filter((c) => !map.has(c.symbol));
+  const missing = (await allCompanies()).filter((c) => !map.has(c.symbol));
   if (missing.length) {
     const now = Date.now();
     await db
@@ -148,7 +176,69 @@ async function prices(): Promise<Map<string, number>> {
   return map;
 }
 
+async function payFounder(
+  tx: Tx,
+  company: Company,
+  trader: string,
+  fee: number,
+) {
+  if (!company.ownerId || company.ownerId === trader) return;
+  await one(tx, company.ownerId);
+  await addWallet(tx, company.ownerId, Math.floor(fee / 2));
+}
+
 export const StockService = {
+  async found(
+    id: string,
+    rawSymbol: string,
+    rawName: string,
+  ): Promise<CoinResult> {
+    const symbol = rawSymbol.trim().toUpperCase();
+    const name = rawName.trim().replace(/\s+/g, " ");
+    if (!/^[A-Z]{3,5}$/.test(symbol)) {
+      return refused("Bad ticker", "Use 3 to 5 letters, like **NOVA**.");
+    }
+    if (!/^[\p{L}\p{N} '&.-]{3,30}$/u.test(name)) {
+      return refused("Bad name", "3 to 30 letters, numbers, spaces or ' & . -");
+    }
+    const existing = await allCompanies();
+    if (existing.some((c) => c.symbol === symbol)) {
+      return refused("Ticker taken", `**${symbol}** is already listed.`);
+    }
+    if (existing.some((c) => c.ownerId === id)) {
+      return refused("One per founder", "You already run a company.");
+    }
+    if (existing.filter((c) => c.ownerId).length >= MAX_FOUNDED) {
+      return refused(
+        "Market full",
+        `Only ${MAX_FOUNDED} member companies can be listed at once.`,
+      );
+    }
+    return db.transaction(async (tx) => {
+      const acc = await one(tx, id);
+      if (acc.wallet < FOUND_PRICE) {
+        return refused(
+          "Not enough coins",
+          `Founding a company costs **${fmt(FOUND_PRICE)}** 🪙.`,
+        );
+      }
+      await addWallet(tx, id, -FOUND_PRICE);
+      const vol = 0.02 + Math.random() * 0.02;
+      await tx.insert(coinCompany).values({ symbol, name, ownerId: id, vol });
+      await tx
+        .insert(coinStock)
+        .values({ symbol, price: FOUNDED_START, updatedAt: Date.now() })
+        .onConflictDoNothing();
+      return {
+        ok: true,
+        tone: "jackpot",
+        title: `🏢 ${symbol} IS LISTED`,
+        text: `**${name}** goes public at **${FOUNDED_START}** 🪙 a share. You earn half of the fee on every trade other people make in ${symbol}.`,
+        fields: [{ name: "Wallet", value: fmt(acc.wallet - FOUND_PRICE) }],
+      };
+    });
+  },
+
   prices,
 
   async board(): Promise<
@@ -161,7 +251,7 @@ export const StockService = {
       .from(coinStockHistory)
       .where(gte(coinStockHistory.at, since))
       .orderBy(asc(coinStockHistory.at));
-    return COMPANIES.map((company) => {
+    return (await allCompanies()).map((company) => {
       const price = current.get(company.symbol) ?? company.start;
       const points = history
         .filter((h) => h.symbol === company.symbol)
@@ -182,6 +272,7 @@ export const StockService = {
   // Moves every price once per TICK_MS. The stored timestamp is the guard, so a
   // restart or a second check in the same window does nothing.
   async tick(client: Client): Promise<void> {
+    const companies = await allCompanies();
     const current = await prices();
     const [row] = await db
       .select({ at: coinStock.updatedAt })
@@ -193,14 +284,14 @@ export const StockService = {
     const news =
       Math.random() < NEWS_CHANCE
         ? {
-            company: COMPANIES[Math.floor(Math.random() * COMPANIES.length)]!,
+            company: companies[Math.floor(Math.random() * companies.length)]!,
             good: Math.random() < 0.5,
             size: 0.15 + Math.random() * 0.25,
           }
         : null;
 
     const moved: Array<{ symbol: string; price: number }> = [];
-    for (const c of COMPANIES) {
+    for (const c of companies) {
       const old = current.get(c.symbol) ?? c.start;
       let next = old * Math.exp(c.drift + c.vol * gauss());
       if (news?.company.symbol === c.symbol)
@@ -261,7 +352,7 @@ export const StockService = {
     symbol: string,
     budget: number | "all",
   ): Promise<CoinResult> {
-    const company = bySymbol(symbol);
+    const company = await bySymbol(symbol);
     if (!company) return refused("Unknown stock", "Pick one from /stocks.");
     const price = (await prices()).get(company.symbol) ?? company.start;
     return db.transaction(async (tx) => {
@@ -278,6 +369,7 @@ export const StockService = {
       const cost = Math.ceil(shares * price);
       const fee = Math.ceil(cost * FEE);
       await addWallet(tx, id, -(cost + fee));
+      await payFounder(tx, company, id, fee);
       const [held] = await tx
         .select()
         .from(coinHolding)
@@ -320,7 +412,7 @@ export const StockService = {
     symbol: string,
     amount: number | "all",
   ): Promise<CoinResult> {
-    const company = bySymbol(symbol);
+    const company = await bySymbol(symbol);
     if (!company) return refused("Unknown stock", "Pick one from /stocks.");
     const price = (await prices()).get(company.symbol) ?? company.start;
     return db.transaction(async (tx) => {
@@ -348,6 +440,7 @@ export const StockService = {
       const net = gross - fee;
       const profit = net - Math.round(shares * held.avgCost);
       await addWallet(tx, id, net);
+      await payFounder(tx, company, id, fee);
       await tx
         .update(coinHolding)
         .set({
@@ -369,6 +462,7 @@ export const StockService = {
   },
 
   async portfolio(id: string) {
+    const companies = await allCompanies();
     const current = await prices();
     const rows = await db
       .select()
@@ -377,7 +471,7 @@ export const StockService = {
     return rows.map((r) => {
       const price = current.get(r.symbol) ?? 0;
       return {
-        company: bySymbol(r.symbol),
+        company: companies.find((c) => c.symbol === r.symbol),
         shares: r.shares,
         avgCost: r.avgCost,
         price,

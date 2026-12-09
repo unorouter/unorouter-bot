@@ -31,6 +31,15 @@ const AQUARIUM_MAX_HOURS = 24;
 const HEIST_FINE = 150;
 // Caps how fast alts can funnel coins into one main.
 const PAY_DAILY_LIMIT = 5_000;
+const WEEKLY_COOLDOWN = 7 * 24 * HOUR;
+const WEEKLY_REWARD = 1_500;
+const FISH_SELL: Record<Rarity, number> = {
+  COMMON: 4,
+  UNCOMMON: 12,
+  RARE: 40,
+  EPIC: 120,
+  LEGENDARY: 500,
+};
 
 export type Account = typeof coinAccount.$inferSelect;
 type AquariumRow = typeof coinAquarium.$inferSelect;
@@ -506,46 +515,110 @@ export const CoinService = {
     });
   },
 
-  async pay(from: string, to: string, amount: number): Promise<CoinResult> {
+  // Sends the same amount to each recipient. The daily limit counts the total.
+  async pay(from: string, to: string[], amount: number): Promise<CoinResult> {
+    const total = amount * to.length;
     return db.transaction(async (tx) => {
-      const rows = await lock(tx, [from, to]);
+      const rows = await lock(tx, [from, ...to]);
       const me = rows.get(from);
       if (!me) throw new Error("coin account missing after upsert");
       const sentToday = me.payDay === today() ? me.paidToday : 0;
       const left = PAY_DAILY_LIMIT - sentToday;
-      if (amount > left) {
+      if (total > left) {
         return refused(
           "📤 Daily send limit",
           `You can send **${fmt(PAY_DAILY_LIMIT)}** 🪙 a day and have **${fmt(Math.max(0, left))}** left today.`,
         );
       }
-      if (amount > me.wallet) {
+      if (total > me.wallet) {
         return refused(
           "Not enough coins",
-          `You only have **${fmt(me.wallet)}** 🪙 in your wallet.`,
+          `That's **${fmt(total)}** 🪙 in total, you only have **${fmt(me.wallet)}** in your wallet.`,
         );
       }
       await tx
         .update(coinAccount)
         .set({
-          wallet: me.wallet - amount,
+          wallet: me.wallet - total,
           payDay: today(),
-          paidToday: sentToday + amount,
+          paidToday: sentToday + total,
         })
         .where(eq(coinAccount.memberId, from));
-      await addWallet(tx, to, amount);
+      for (const id of to) await addWallet(tx, id, amount);
+      const names = to.map((id) => `<@${id}>`).join(", ");
       return {
         ok: true,
         tone: "win",
-        title: `💸 SENT ${fmt(amount)} 🪙`,
-        text: `<@${from}> sent **${fmt(amount)}** 🪙 to <@${to}>.`,
+        title: `💸 SENT ${fmt(total)} 🪙`,
+        text: `<@${from}> sent **${fmt(amount)}** 🪙 to ${names}.`,
         fields: [
-          { name: "Your wallet", value: fmt(me.wallet - amount) },
+          { name: "Your wallet", value: fmt(me.wallet - total) },
           {
             name: "Sent today",
-            value: `${fmt(sentToday + amount)}/${fmt(PAY_DAILY_LIMIT)}`,
+            value: `${fmt(sentToday + total)}/${fmt(PAY_DAILY_LIMIT)}`,
           },
         ],
+      };
+    });
+  },
+
+  async weekly(id: string): Promise<CoinResult> {
+    return db.transaction(async (tx) => {
+      const acc = await one(tx, id);
+      const now = Date.now();
+      const next = acc.lastWeeklyAt + WEEKLY_COOLDOWN;
+      if (next > now) {
+        return refused(
+          "⏳ Weekly already claimed",
+          `Your next weekly is ready ${readyAt(next)}.`,
+        );
+      }
+      const reward = WEEKLY_REWARD * (weekendRush() ? RUSH_MULTIPLIER : 1);
+      await tx
+        .update(coinAccount)
+        .set({ wallet: acc.wallet + reward, lastWeeklyAt: now })
+        .where(eq(coinAccount.memberId, id));
+      return {
+        ok: true,
+        tone: "jackpot",
+        title: `📅 WEEKLY CLAIMED  +${fmt(reward)} 🪙`,
+        text: `See you in 7 days.${rushNote()}`,
+        fields: [{ name: "Wallet", value: fmt(acc.wallet + reward) }],
+      };
+    });
+  },
+
+  // Sells repeat catches. One of each species stays, so income and legends are unaffected.
+  async sellFish(id: string, rarity: Rarity | null): Promise<CoinResult> {
+    return db.transaction(async (tx) => {
+      await one(tx, id);
+      const rows = await aquariumRows(tx, id);
+      let total = 0;
+      let sold = 0;
+      for (const r of rows) {
+        const sp = SPECIES.find((x) => x.id === r.species);
+        if (!sp || r.caught < 2) continue;
+        if (rarity ? sp.rarity !== rarity : sp.rarity === "LEGENDARY") continue;
+        const extra = r.caught - 1;
+        total += extra * FISH_SELL[sp.rarity];
+        sold += extra;
+        await tx
+          .update(coinAquarium)
+          .set({ caught: 1 })
+          .where(eq(coinAquarium.id, r.id));
+      }
+      if (!sold) {
+        return refused(
+          "🐟 Nothing to sell",
+          "Only repeat catches sell, one of each species stays in your aquarium.",
+        );
+      }
+      await addWallet(tx, id, total);
+      return {
+        ok: true,
+        tone: "win",
+        title: `🐟 SOLD ${sold} FISH  +${fmt(total)} 🪙`,
+        text: "One of every species stays in your aquarium, so its income is unchanged.",
       };
     });
   },

@@ -1,6 +1,7 @@
 import {
-  COMPANIES,
+  FOUND_PRICE,
   StockService,
+  allCompanies,
   formatPrice,
 } from "@/core/services/coins/stock.service";
 import { fmt } from "@/core/services/coins/coin.service";
@@ -8,6 +9,7 @@ import { answer, inGamesChannel } from "@/core/utils/coins.utils";
 import { logger } from "@/lib/logger";
 import {
   ApplicationCommandOptionType,
+  AutocompleteInteraction,
   CommandInteraction,
   EmbedBuilder,
   MessageFlags,
@@ -22,10 +24,21 @@ import {
   type ArgsOf,
 } from "discordx";
 
-const SYMBOL_CHOICES = COMPANIES.map((c) => ({
-  name: `${c.symbol} ${c.name}`,
-  value: c.symbol,
-}));
+async function suggestStocks(interaction: AutocompleteInteraction) {
+  const typed = interaction.options.getFocused().toUpperCase();
+  const companies = await allCompanies();
+  await interaction.respond(
+    companies
+      .filter(
+        (c) =>
+          !typed ||
+          c.symbol.includes(typed) ||
+          c.name.toUpperCase().includes(typed),
+      )
+      .slice(0, 25)
+      .map((c) => ({ name: `${c.symbol} ${c.name}`, value: c.symbol })),
+  );
+}
 
 function parseAmount(raw: string): number | "all" | null {
   if (raw.trim().toLowerCase() === "all") return "all";
@@ -56,7 +69,7 @@ export class CoinMarketCommand {
     const lines = board.map((b) => {
       const arrow = b.changePct >= 0 ? "📈" : "📉";
       const pct = `${b.changePct >= 0 ? "+" : ""}${b.changePct.toFixed(1)}%`;
-      return `${b.company.emoji} **${b.company.symbol}** ${b.company.name}\n\`${b.spark || "new"}\` **${formatPrice(b.price)}** 🪙  ${arrow} ${pct} today`;
+      return `${b.company.emoji} **${b.company.symbol}** ${b.company.name}${b.company.ownerId ? ` by <@${b.company.ownerId}>` : ""}\n\`${b.spark || "new"}\` **${formatPrice(b.price)}** 🪙  ${arrow} ${pct} today`;
     });
     await interaction.reply({
       embeds: [
@@ -85,12 +98,12 @@ export class CoinMarketCommand {
       type: ApplicationCommandOptionType.String,
     })
     action: string,
-    @SlashChoice(...SYMBOL_CHOICES)
     @SlashOption({
       name: "stock",
       description: "Which company",
       required: true,
       type: ApplicationCommandOptionType.String,
+      autocomplete: suggestStocks,
     })
     symbol: string,
     @SlashOption({
@@ -119,6 +132,39 @@ export class CoinMarketCommand {
       action === "sell"
         ? await StockService.sell(id, symbol, amount)
         : await StockService.buy(id, symbol, amount),
+    );
+  }
+
+  @Slash({
+    name: "found",
+    description: `Found your own company on the stock market (${FOUND_PRICE.toLocaleString("en-US")} coins)`,
+    dmPermission: false,
+  })
+  async found(
+    @SlashOption({
+      name: "ticker",
+      description: "3 to 5 letters, like NOVA",
+      required: true,
+      type: ApplicationCommandOptionType.String,
+      minLength: 3,
+      maxLength: 5,
+    })
+    ticker: string,
+    @SlashOption({
+      name: "name",
+      description: "Company name",
+      required: true,
+      type: ApplicationCommandOptionType.String,
+      minLength: 3,
+      maxLength: 30,
+    })
+    name: string,
+    interaction: CommandInteraction,
+  ) {
+    if (!(await inGamesChannel(interaction))) return;
+    await answer(
+      interaction,
+      await StockService.found(interaction.user.id, ticker, name),
     );
   }
 

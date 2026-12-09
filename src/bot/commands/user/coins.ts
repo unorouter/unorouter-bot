@@ -2,6 +2,8 @@ import { coinEmbed, flipAgainRow, spinEmbed } from "@/core/embeds/coins.embed";
 import {
   BAIT_PRICE,
   CREATURES,
+  RARITIES,
+  type Rarity,
   RARITY_INCOME,
   RODS,
   RUSH_MULTIPLIER,
@@ -46,6 +48,10 @@ import {
   SlashChoice,
   SlashOption,
 } from "discordx";
+
+function isRarity(v: string): v is Rarity {
+  return RARITIES.some((r) => r === v);
+}
 
 const SPIN_FRAMES = ["🪙 Flipping.", "🪙 Flipping..", "🪙 Flipping..."];
 const MEDALS = ["🥇", "🥈", "🥉"];
@@ -488,7 +494,7 @@ export class CoinsCommand {
 
   @Slash({
     name: "pay",
-    description: "Send coins to another member",
+    description: "Send coins to up to 5 members, each gets the amount",
     dmPermission: false,
   })
   async pay(
@@ -501,29 +507,100 @@ export class CoinsCommand {
     picked: User | GuildMember,
     @SlashOption({
       name: "amount",
-      description: "Coins to send",
+      description: "Coins each person gets",
       required: true,
       minValue: 1,
       type: ApplicationCommandOptionType.Integer,
     })
     amount: number,
+    @SlashOption({
+      name: "user2",
+      description: "Also send the same amount to this member",
+      required: false,
+      type: ApplicationCommandOptionType.User,
+    })
+    picked2: User | GuildMember | undefined,
+    @SlashOption({
+      name: "user3",
+      description: "Also send the same amount to this member",
+      required: false,
+      type: ApplicationCommandOptionType.User,
+    })
+    picked3: User | GuildMember | undefined,
+    @SlashOption({
+      name: "user4",
+      description: "Also send the same amount to this member",
+      required: false,
+      type: ApplicationCommandOptionType.User,
+    })
+    picked4: User | GuildMember | undefined,
+    @SlashOption({
+      name: "user5",
+      description: "Also send the same amount to this member",
+      required: false,
+      type: ApplicationCommandOptionType.User,
+    })
+    picked5: User | GuildMember | undefined,
     interaction: CommandInteraction,
   ) {
     if (!(await inGamesChannel(interaction))) return;
-    const user = asUser(picked);
-    if (user.bot || user.id === interaction.user.id) {
+    const users = [picked, picked2, picked3, picked4, picked5]
+      .filter((p): p is User | GuildMember => Boolean(p))
+      .map(asUser);
+    if (users.some((u) => u.bot || u.id === interaction.user.id)) {
       await answer(interaction, {
         ok: false,
         tone: "info",
         title: "🙃 Nice try",
-        text: "Pick someone else to pay.",
+        text: "You can't pay yourself or a bot.",
       });
       return;
     }
+    const ids = [...new Set(users.map((u) => u.id))];
     await answer(
       interaction,
-      await CoinService.pay(interaction.user.id, user.id, amount),
-      [user.id],
+      await CoinService.pay(interaction.user.id, ids, amount),
+      ids,
+    );
+  }
+
+  @Slash({
+    name: "weekly",
+    description: "Claim your weekly coins",
+    dmPermission: false,
+  })
+  async weekly(interaction: CommandInteraction) {
+    if (!(await inGamesChannel(interaction))) return;
+    await answer(interaction, await CoinService.weekly(interaction.user.id));
+  }
+
+  @Slash({
+    name: "sellfish",
+    description:
+      "Sell repeat catches, one of each species stays in your aquarium",
+    dmPermission: false,
+  })
+  async sellfish(
+    @SlashChoice(
+      ...["COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY"].map((r) => ({
+        name: r.toLowerCase(),
+        value: r,
+      })),
+    )
+    @SlashOption({
+      name: "rarity",
+      description: "Only this rarity (default every rarity except legendary)",
+      required: false,
+      type: ApplicationCommandOptionType.String,
+    })
+    rarity: string | undefined,
+    interaction: CommandInteraction,
+  ) {
+    if (!(await inGamesChannel(interaction))) return;
+    const pick = rarity && isRarity(rarity) ? rarity : null;
+    await answer(
+      interaction,
+      await CoinService.sellFish(interaction.user.id, pick),
     );
   }
 

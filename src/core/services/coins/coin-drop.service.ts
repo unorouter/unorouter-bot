@@ -82,14 +82,16 @@ export const CoinDropService = {
         .setEmoji("✋")
         .setStyle(ButtonStyle.Success),
     );
-    const sent = await message.channel
+    const channel = message.channel;
+    if (!channel.isSendable()) return;
+    const sent = await channel
       .send({
         embeds: [
           dropEmbed(drop, "Chatting here fills the meter for the next one"),
         ],
         components: [row],
       })
-      .catch((e) => {
+      .catch((e: unknown) => {
         logger.warn("Coin drop send failed", { error: String(e) });
         return null;
       });

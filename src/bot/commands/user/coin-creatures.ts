@@ -43,6 +43,8 @@ import {
   SlashOption,
 } from "discordx";
 
+const DUEL_EXPIRY_MS = 2 * 60_000;
+
 const RARITY_ICON: Record<Rarity, string> = {
   COMMON: "⚪",
   UNCOMMON: "🟢",
@@ -238,11 +240,169 @@ export class CoinCreaturesCommand {
       );
       return;
     }
+    if (!opponent) {
+      await answer(
+        interaction,
+        await CreatureService.battle(interaction.user.id, null),
+      );
+      return;
+    }
+    // A duel only runs once the other member accepts.
+    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder()
+        .setCustomId(
+          ButtonIdBuilder.duel(interaction.user.id, opponent.id, "accept"),
+        )
+        .setLabel("Accept")
+        .setEmoji("⚔️")
+        .setStyle(ButtonStyle.Success),
+      new ButtonBuilder()
+        .setCustomId(
+          ButtonIdBuilder.duel(interaction.user.id, opponent.id, "decline"),
+        )
+        .setLabel("Decline")
+        .setStyle(ButtonStyle.Secondary),
+    );
+    await interaction.reply({
+      content: `<@${opponent.id}>`,
+      embeds: [
+        new EmbedBuilder()
+          .setColor(0xd500f9)
+          .setTitle("⚔️ DUEL CHALLENGE")
+          .setDescription(
+            `<@${interaction.user.id}> challenges you to a creature duel. XP only, no coins. Expires in 2 minutes.`,
+          ),
+      ],
+      components: [row],
+      allowedMentions: { users: [opponent.id] },
+    });
+  }
+
+  @ButtonComponent({ id: ButtonIdPattern.Duel })
+  async duelAnswer(interaction: ButtonInteraction) {
+    const [challenger, opponent, answerRaw] = interaction.customId
+      .slice(`${ButtonIdPrefix.Duel}:`.length)
+      .split(":");
+    if (!challenger || !opponent) return;
+    if (interaction.user.id !== opponent) {
+      await interaction.reply({
+        content: "This duel isn't for you.",
+        flags: [MessageFlags.Ephemeral],
+      });
+      return;
+    }
+    if (Date.now() - interaction.message.createdTimestamp > DUEL_EXPIRY_MS) {
+      await interaction.update({
+        content: "",
+        components: [],
+        embeds: [
+          new EmbedBuilder().setColor(0x546e7a).setTitle("⌛ DUEL EXPIRED"),
+        ],
+      });
+      return;
+    }
+    if (answerRaw === "decline") {
+      await interaction.update({
+        content: "",
+        components: [],
+        embeds: [
+          new EmbedBuilder()
+            .setColor(0x546e7a)
+            .setTitle("🏳️ DUEL DECLINED")
+            .setDescription(`<@${opponent}> passed on the fight.`),
+        ],
+        allowedMentions: { parse: [] },
+      });
+      return;
+    }
+    const result = await CreatureService.battle(challenger, opponent);
+    await interaction.update({
+      content: "",
+      components: [],
+      embeds: [coinEmbed(interaction.user, result)],
+      allowedMentions: { parse: [] },
+    });
+  }
+
+  @Slash({
+    name: "give",
+    description: "Gift a duplicate creature to another member (5 a day)",
+    dmPermission: false,
+  })
+  async give(
+    @SlashOption({
+      name: "user",
+      description: "Who gets it",
+      required: true,
+      type: ApplicationCommandOptionType.User,
+    })
+    picked: User | GuildMember,
+    @SlashOption({
+      name: "creature",
+      description: "Creature name, e.g. wolf",
+      required: true,
+      type: ApplicationCommandOptionType.String,
+    })
+    creature: string,
+    interaction: CommandInteraction,
+  ) {
+    if (!(await inGamesChannel(interaction))) return;
+    const user = asUser(picked);
+    if (user.bot || user.id === interaction.user.id) {
+      await sendRefusal(interaction, "🙃 Nice try", "Pick someone else.");
+      return;
+    }
     await answer(
       interaction,
-      await CreatureService.battle(interaction.user.id, opponent?.id ?? null),
-      opponent ? [opponent.id] : [],
+      await CreatureService.give(interaction.user.id, user.id, creature),
+      [user.id],
     );
+  }
+
+  @Slash({
+    name: "games",
+    description: "Every coin game command in one list",
+    dmPermission: false,
+  })
+  async games(interaction: CommandInteraction) {
+    if (!(await inGamesChannel(interaction))) return;
+    const sections: Array<[string, string]> = [
+      [
+        "📋 Start here",
+        "/checklist what is ready, /daily, /weekly, /quest, /coins, /rich",
+      ],
+      [
+        "🎣 Fishing",
+        "/fish, /shop rods and bait, /aquarium collection and income, /sellfish",
+      ],
+      [
+        "🦊 Creatures",
+        "/hunt, /zoo, /team, /battle (tag someone to duel), /crate, /sell, /give",
+      ],
+      [
+        "🎰 Casino",
+        "/crash, /blackjack, /mines, /highlow, /slots, /coinflip, /box, /lottery",
+      ],
+      ["📈 Market", "/stocks, /invest, /portfolio, /found your own company"],
+      [
+        "🦹 Social",
+        "/heist with a crew, /pay up to 5 people, /deposit and /withdraw to stay safe",
+      ],
+      [
+        "🎁 Events",
+        "Chatting spawns treasure chests, first to grab wins. Weekend Rush 2x every Sat and Sun.",
+      ],
+    ];
+    await interaction.reply({
+      embeds: [
+        new EmbedBuilder()
+          .setColor(0xd500f9)
+          .setTitle("🎮 COIN GAMES")
+          .setDescription("Coins are just for fun and never turn into balance.")
+          .addFields(sections.map(([name, value]) => ({ name, value }))),
+      ],
+      flags: [MessageFlags.Ephemeral],
+    });
   }
 
   @Slash({

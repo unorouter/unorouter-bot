@@ -40,6 +40,7 @@ export const ButtonIdPrefix = {
   Mines: "mines",
   HighLow: "hl",
   TeamAuto: "team_auto",
+  Duel: "duel",
 } as const;
 
 export const ButtonIdBuilder = {
@@ -65,6 +66,8 @@ export const ButtonIdBuilder = {
   highLow: (gameId: number, action: "hi" | "lo" | "cash") =>
     `${ButtonIdPrefix.HighLow}:${gameId}:${action}`,
   teamAuto: (userId: string) => `${ButtonIdPrefix.TeamAuto}:${userId}`,
+  duel: (challenger: string, opponent: string, answer: "accept" | "decline") =>
+    `${ButtonIdPrefix.Duel}:${challenger}:${opponent}:${answer}`,
 } as const;
 
 export const ButtonIdPattern = {
@@ -78,10 +81,13 @@ export const ButtonIdPattern = {
   Drop: new RegExp(`^${ButtonIdPrefix.Drop}:\\d+$`),
   Shop: new RegExp(`^${ButtonIdPrefix.Shop}:(rod|bait1|bait10)$`),
   Collect: new RegExp(`^${ButtonIdPrefix.Collect}:\\d+$`),
-  Blackjack: new RegExp(`^${ButtonIdPrefix.Blackjack}:\\d+:(hit|stand|double)$`),
+  Blackjack: new RegExp(
+    `^${ButtonIdPrefix.Blackjack}:\\d+:(hit|stand|double)$`,
+  ),
   Mines: new RegExp(`^${ButtonIdPrefix.Mines}:\\d+:(\\d+|cash)$`),
   HighLow: new RegExp(`^${ButtonIdPrefix.HighLow}:\\d+:(hi|lo|cash)$`),
   TeamAuto: new RegExp(`^${ButtonIdPrefix.TeamAuto}:\\d+$`),
+  Duel: new RegExp(`^${ButtonIdPrefix.Duel}:\\d+:\\d+:(accept|decline)$`),
   Coinflip: new RegExp(`^${ButtonIdPrefix.Coinflip}:\\d+:(heads|tails):\\d+$`),
 } as const;
 
