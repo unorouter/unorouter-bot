@@ -91,7 +91,7 @@ async function shopView(id: string) {
   const next = RODS[acc.rod + 1];
   const ladder = RODS.map((r, i) => {
     const mark = i === acc.rod ? "▶" : i < acc.rod ? "✅" : "🔒";
-    return `${mark} **${r.name}** ${r.price ? `${fmt(r.price)} 🪙` : "free"}  holds ${fmt(r.maxKg)} kg, casts every ${r.cooldownMin} min`;
+    return `${mark} **${r.name}** ${r.price ? `${fmt(r.price)} 🪙` : "free"}  holds ${fmt(r.maxKg)} kg, casts every ${r.cooldownMin} min, ${r.valueMult}x coins${r.luck ? `, ${Math.round(r.luck * 100)}% luck` : ""}`;
   });
   const embed = new EmbedBuilder()
     .setColor(0x00e5ff)

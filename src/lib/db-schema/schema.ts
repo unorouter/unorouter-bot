@@ -785,6 +785,15 @@ export const coinLotteryDraw = pgTable("coin_lottery_draws", {
   createdAt: createdAt(),
 });
 
+// A bet held by a running game. Games live in memory, so a restart refunds
+// every row still here instead of eating the stake.
+export const coinStake = pgTable("coin_stakes", {
+  id: serial("id").primaryKey(),
+  memberId: text("member_id").notNull(),
+  amount: bigint("amount", { mode: "number" }).notNull(),
+  createdAt: createdAt(),
+});
+
 // Play coin stock market. Prices are shared server wide and move on a timer.
 export const coinStock = pgTable("coin_stocks", {
   symbol: text("symbol").primaryKey(),

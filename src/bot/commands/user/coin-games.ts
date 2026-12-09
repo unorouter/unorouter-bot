@@ -28,13 +28,25 @@ const CRASH_TICK_MS = 1_200;
 const CRASH_GROWTH = 1.09;
 const CRASH_MAX = 50;
 
+// A cash out is judged at the moment Discord stamped the click, and the crash
+// waits this long before closing, so a click already in flight still counts.
+const CRASH_GRACE_MS = 1_500;
+
 type CrashGame = {
   owner: string;
   bet: number;
+  stake: number;
   mult: number;
   crashAt: number;
+  startedAt: number;
+  crashTime: number;
   over: boolean;
 };
+
+function multAt(game: CrashGame, at: number): number {
+  const m = CRASH_GROWTH ** ((at - game.startedAt) / CRASH_TICK_MS);
+  return Math.floor(Math.min(game.crashAt, Math.max(1, m)) * 100) / 100;
+}
 const crashes = new Map<number, CrashGame>();
 let nextCrashId = 1;
 
@@ -100,7 +112,12 @@ function cashOutRow(id: number): ActionRowBuilder<ButtonBuilder> {
 
 const BOX_PRICE = 100;
 const BOX_TIMEOUT_MS = 60_000;
-type BoxGame = { owner: string; prizes: number[]; open: boolean };
+type BoxGame = {
+  owner: string;
+  prizes: number[];
+  stake: number;
+  open: boolean;
+};
 const boxes = new Map<number, BoxGame>();
 let nextBoxId = 1;
 
@@ -196,7 +213,8 @@ export class CoinGamesCommand {
     interaction: CommandInteraction,
   ) {
     if (!(await inGamesChannel(interaction))) return;
-    if (!(await CoinService.debit(interaction.user.id, bet))) {
+    const stake = await CoinService.debit(interaction.user.id, bet);
+    if (!stake) {
       await sendRefusal(
         interaction,
         "Not enough coins",
@@ -205,11 +223,18 @@ export class CoinGamesCommand {
       return;
     }
     const id = nextCrashId++;
+    const crashAt = crashPoint();
+    const startedAt = Date.now();
     const game: CrashGame = {
       owner: interaction.user.id,
       bet,
+      stake,
       mult: 1,
-      crashAt: crashPoint(),
+      crashAt,
+      startedAt,
+      crashTime:
+        startedAt +
+        (CRASH_TICK_MS * Math.log(crashAt)) / Math.log(CRASH_GROWTH),
       over: false,
     };
     crashes.set(id, game);
@@ -221,11 +246,14 @@ export class CoinGamesCommand {
     while (!game.over) {
       await sleep(CRASH_TICK_MS);
       if (game.over) return;
-      const next = game.mult * CRASH_GROWTH;
-      if (next >= game.crashAt) {
+      const now = Date.now();
+      if (now >= game.crashTime) {
+        await sleep(CRASH_GRACE_MS);
+        if (game.over) return;
         game.over = true;
         game.mult = game.crashAt;
         crashes.delete(id);
+        await CoinService.settle(game.stake, game.owner, 0);
         await interaction
           .editReply({
             embeds: [crashEmbed(interaction.user, game, "crashed")],
@@ -234,7 +262,7 @@ export class CoinGamesCommand {
           .catch(() => {});
         return;
       }
-      game.mult = next;
+      game.mult = multAt(game, now);
       await interaction
         .editReply({ embeds: [crashEmbed(interaction.user, game, "flying")] })
         .catch(() => {});
@@ -247,7 +275,7 @@ export class CoinGamesCommand {
       interaction.customId.slice(`${ButtonIdPrefix.Crash}:`.length),
     );
     const game = crashes.get(id);
-    if (!game || game.over) {
+    if (!game || game.over || interaction.createdTimestamp >= game.crashTime) {
       await interaction.reply({
         content: "💥 Too late, that rocket is gone.",
         flags: [MessageFlags.Ephemeral],
@@ -264,7 +292,9 @@ export class CoinGamesCommand {
     // Ended before any await, so the tick loop can't crash a cashed out game.
     game.over = true;
     crashes.delete(id);
-    const quest = await CoinService.credit(
+    game.mult = multAt(game, interaction.createdTimestamp);
+    const quest = await CoinService.settle(
+      game.stake,
       game.owner,
       Math.floor(game.bet * game.mult),
       game.mult >= 2 ? "crash2x" : undefined,
@@ -282,7 +312,8 @@ export class CoinGamesCommand {
   })
   async box(interaction: CommandInteraction) {
     if (!(await inGamesChannel(interaction))) return;
-    if (!(await CoinService.debit(interaction.user.id, BOX_PRICE))) {
+    const stake = await CoinService.debit(interaction.user.id, BOX_PRICE);
+    if (!stake) {
       await sendRefusal(
         interaction,
         "Not enough coins",
@@ -293,7 +324,12 @@ export class CoinGamesCommand {
     const big = Math.random() < 0.05 ? 1_000 : 250;
     const prizes = [big, roll(20, 40), 0].sort(() => Math.random() - 0.5);
     const id = nextBoxId++;
-    const game: BoxGame = { owner: interaction.user.id, prizes, open: true };
+    const game: BoxGame = {
+      owner: interaction.user.id,
+      prizes,
+      stake,
+      open: true,
+    };
     boxes.set(id, game);
     await interaction.reply({
       embeds: [
@@ -314,7 +350,7 @@ export class CoinGamesCommand {
       if (!game.open) return;
       game.open = false;
       boxes.delete(id);
-      void CoinService.credit(game.owner, BOX_PRICE);
+      void CoinService.settle(game.stake, game.owner, BOX_PRICE);
       void interaction
         .editReply({
           content: "⌛ You took too long, your coins were refunded.",
@@ -349,7 +385,12 @@ export class CoinGamesCommand {
     game.open = false;
     boxes.delete(id);
     const prize = game.prizes[slot] ?? 0;
-    const quest = await CoinService.credit(game.owner, prize, "box");
+    const quest = await CoinService.settle(
+      game.stake,
+      game.owner,
+      prize,
+      "box",
+    );
     const best = Math.max(...game.prizes);
     await interaction.update({
       embeds: [

@@ -119,20 +119,31 @@ function teamRows(acc: { team: string }, rows: Owned[]): Owned[] {
     : [...rows].sort((a, b) => power(b) - power(a)).slice(0, TEAM_SIZE);
 }
 
+// Each wild fighter is matched to 80 to 105% of the player's average fighter
+// power, so a lucky legendary on the other side no longer decides the fight.
 function wildTeam(mine: Fighter[]): Fighter[] {
-  const avgRank = Math.round(
-    mine.reduce((s, f) => s + RANK[f.creature.rarity], 0) / mine.length,
-  );
-  const avgLevel = Math.max(
-    1,
-    Math.round(mine.reduce((s, f) => s + f.level, 0) / mine.length),
-  );
+  const target = mine.reduce((s, f) => s + f.hp + f.atk * 4, 0) / mine.length;
   return mine.map(() => {
-    const rank = Math.max(0, Math.min(4, avgRank + roll(-1, 1)));
-    const c = randomCreature(RARITIES[rank]!);
-    const level = Math.max(1, avgLevel + roll(-1, 1));
-    const xp = (level - 1) ** 2 * 20;
-    const s = creatureStats(c, xp);
+    const options: Fighter[] = [];
+    for (const c of CREATURES) {
+      for (let level = 1; level <= 40; level++) {
+        const s = creatureStats(c, (level - 1) ** 2 * 20);
+        const p = s.hp + s.atk * 4;
+        if (p >= target * 0.8 && p <= target * 1.05) {
+          options.push({
+            creature: c,
+            hp: s.hp,
+            maxHp: s.hp,
+            atk: s.atk,
+            level: s.level,
+          });
+        }
+      }
+    }
+    if (options.length)
+      return options[Math.floor(Math.random() * options.length)]!;
+    const c = randomCreature("COMMON");
+    const s = creatureStats(c, 0);
     return { creature: c, hp: s.hp, maxHp: s.hp, atk: s.atk, level: s.level };
   });
 }
@@ -429,7 +440,7 @@ export const CreatureService = {
         const avgRank =
           mine.reduce((s, f) => s + RANK[f.creature.rarity], 0) / mine.length;
         const coins = aWins
-          ? Math.round(roll(60, 180) * (1 + avgRank * 0.5))
+          ? Math.round(roll(40, 120) * (1 + avgRank * 0.3))
           : 0;
         await grantXp(
           tx,

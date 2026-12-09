@@ -124,12 +124,14 @@ export const CoinDropService = {
     // Claimed before any await, so a second click in the same tick loses.
     drop.claimed = true;
     drops.delete(id);
+    // Acknowledge first: the payout transaction can outlast Discord's 3 second window.
+    await interaction.deferUpdate();
     const quest = await CoinService.credit(
       interaction.user.id,
       drop.amount,
       "drop",
     );
-    await interaction.update({
+    await interaction.editReply({
       embeds: [
         new EmbedBuilder()
           .setColor(drop.golden ? 0xffd600 : 0x00e676)

@@ -3,11 +3,13 @@ import {
   coinAccount,
   coinAquarium,
   coinHolding,
+  coinStake,
   coinStock,
 } from "@/lib/db-schema";
 import {
   BAIT_PRICE,
   BOUNTY_REWARD,
+  FISH_VALUE_MULT,
   QUESTS,
   RARITY_INCOME,
   RARITY_WEIGHT,
@@ -206,13 +208,64 @@ export const CoinService = {
     return db.transaction(async (tx) => ensureQuest(tx, await one(tx, id)));
   },
 
-  // Takes a stake up front. False when the wallet can't cover it.
-  async debit(id: string, amount: number): Promise<boolean> {
+  // Takes a stake up front and records it. Null when the wallet can't cover it.
+  async debit(id: string, amount: number): Promise<number | null> {
     return db.transaction(async (tx) => {
       const acc = await one(tx, id);
-      if (amount <= 0 || acc.wallet < amount) return false;
+      if (amount <= 0 || acc.wallet < amount) return null;
       await addWallet(tx, id, -amount);
+      const [row] = await tx
+        .insert(coinStake)
+        .values({ memberId: id, amount })
+        .returning({ id: coinStake.id });
+      return row?.id ?? null;
+    });
+  },
+
+  // Adds to a running stake (blackjack double). False when the wallet can't cover it.
+  async raise(stakeId: number, id: string, extra: number): Promise<boolean> {
+    return db.transaction(async (tx) => {
+      const acc = await one(tx, id);
+      if (extra <= 0 || acc.wallet < extra) return false;
+      const updated = await tx
+        .update(coinStake)
+        .set({ amount: sql`${coinStake.amount} + ${extra}` })
+        .where(eq(coinStake.id, stakeId))
+        .returning({ id: coinStake.id });
+      if (!updated.length) return false;
+      await addWallet(tx, id, -extra);
       return true;
+    });
+  },
+
+  // Closes a stake and pays the result. A stake already refunded at boot pays nothing.
+  async settle(
+    stakeId: number,
+    id: string,
+    payout: number,
+    quest?: string,
+  ): Promise<string | null> {
+    return db.transaction(async (tx) => {
+      const closed = await tx
+        .delete(coinStake)
+        .where(eq(coinStake.id, stakeId))
+        .returning({ id: coinStake.id });
+      if (!closed.length) return null;
+      await one(tx, id);
+      if (payout > 0) await addWallet(tx, id, payout);
+      return quest ? advanceQuest(tx, id, quest) : null;
+    });
+  },
+
+  // Boot only: every open stake belongs to a game the restart killed.
+  async refundOpenStakes(): Promise<number> {
+    return db.transaction(async (tx) => {
+      const open = await tx.delete(coinStake).returning();
+      for (const s of open) {
+        await one(tx, s.memberId);
+        await addWallet(tx, s.memberId, s.amount);
+      }
+      return open.length;
     });
   },
 
@@ -284,7 +337,8 @@ export const CoinService = {
 
       let rarity = pickRarity();
       const usedBait = acc.bait > 0;
-      if (usedBait) {
+      const rerolls = (usedBait ? 1 : 0) + (Math.random() < rod.luck ? 1 : 0);
+      for (let i = 0; i < rerolls; i++) {
         const second = pickRarity();
         if (RARITY_RANK[second] > RARITY_RANK[rarity]) rarity = second;
       }
@@ -319,8 +373,10 @@ export const CoinService = {
       }
 
       const value =
-        Math.max(1, Math.round(kg * species.coinsPerKg)) *
-        (weekendRush() ? RUSH_MULTIPLIER : 1);
+        Math.max(
+          1,
+          Math.round(kg * species.coinsPerKg * FISH_VALUE_MULT * rod.valueMult),
+        ) * (weekendRush() ? RUSH_MULTIPLIER : 1);
       await addWallet(tx, id, value);
 
       const grams = Math.round(kg * 1000);

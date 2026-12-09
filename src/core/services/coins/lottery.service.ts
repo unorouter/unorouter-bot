@@ -15,8 +15,12 @@ import { and, eq, sql } from "drizzle-orm";
 
 export const TICKET_PRICE = 100;
 const MAX_TICKETS = 50;
-// The house adds this to every pot so a quiet day still pays something worth winning.
+// The house adds this once two people play. With one buyer it was a sure profit.
 const HOUSE_BONUS = 1_000;
+
+function potFor(tickets: number, players: number): number {
+  return tickets * TICKET_PRICE + (players >= 2 ? HOUSE_BONUS : 0);
+}
 
 function yesterday(): string {
   return new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
@@ -71,6 +75,7 @@ export const LotteryService = {
       const all = await tx
         .select({
           total: sql<number>`coalesce(sum(${coinLotteryTicket.tickets}), 0)::int`,
+          players: sql<number>`count(*)::int`,
         })
         .from(coinLotteryTicket)
         .where(eq(coinLotteryTicket.day, day));
@@ -85,7 +90,7 @@ export const LotteryService = {
           { name: "Your tickets", value: fmt(have + count) },
           {
             name: "Pot",
-            value: `${fmt(total * TICKET_PRICE + HOUSE_BONUS)} 🪙`,
+            value: `${fmt(potFor(total, all[0]?.players ?? 1))} 🪙${(all[0]?.players ?? 1) < 2 ? " (house adds 1,000 once a second player joins)" : ""}`,
           },
         ],
       };
@@ -98,7 +103,7 @@ export const LotteryService = {
     const rows = await dayTotals(today());
     const total = rows.reduce((s, r) => s + r.tickets, 0);
     const mine = rows.find((r) => r.memberId === id)?.tickets ?? 0;
-    return { mine, total, pot: total * TICKET_PRICE + HOUSE_BONUS };
+    return { mine, total, pot: potFor(total, rows.length) };
   },
 
   // Draws yesterday once. The draws row is the lock, so a restart never pays twice.
@@ -109,7 +114,7 @@ export const LotteryService = {
     const total = rows.reduce((s, r) => s + r.tickets, 0);
     let pick = Math.random() * total;
     const winner = rows.find((r) => (pick -= r.tickets) < 0) ?? rows[0]!;
-    const pot = total * TICKET_PRICE + HOUSE_BONUS;
+    const pot = potFor(total, rows.length);
 
     const won = await db.transaction(async (tx) => {
       const claimed = await tx

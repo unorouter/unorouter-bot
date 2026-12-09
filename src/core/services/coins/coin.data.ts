@@ -161,16 +161,65 @@ export type Rod = {
   price: number;
   maxKg: number;
   cooldownMin: number;
+  // Coin multiplier on every catch.
+  valueMult: number;
+  // Chance of a second rarity roll that keeps the rarer fish.
+  luck: number;
 };
 
 export const RODS: Rod[] = [
-  { name: "Twig Rod", price: 0, maxKg: 6, cooldownMin: 10 },
-  { name: "Bamboo Rod", price: 1_500, maxKg: 20, cooldownMin: 8 },
-  { name: "Fiberglass Rod", price: 6_000, maxKg: 60, cooldownMin: 6 },
-  { name: "Carbon Rod", price: 20_000, maxKg: 250, cooldownMin: 4 },
-  { name: "Mythril Rod", price: 60_000, maxKg: 1_000, cooldownMin: 3 },
-  { name: "Poseidon's Trident", price: 180_000, maxKg: 2_000, cooldownMin: 2 },
+  {
+    name: "Twig Rod",
+    price: 0,
+    maxKg: 6,
+    cooldownMin: 10,
+    valueMult: 1,
+    luck: 0,
+  },
+  {
+    name: "Bamboo Rod",
+    price: 1_500,
+    maxKg: 20,
+    cooldownMin: 8,
+    valueMult: 1.2,
+    luck: 0.1,
+  },
+  {
+    name: "Fiberglass Rod",
+    price: 6_000,
+    maxKg: 60,
+    cooldownMin: 6,
+    valueMult: 1.4,
+    luck: 0.2,
+  },
+  {
+    name: "Carbon Rod",
+    price: 20_000,
+    maxKg: 250,
+    cooldownMin: 4,
+    valueMult: 1.7,
+    luck: 0.3,
+  },
+  {
+    name: "Mythril Rod",
+    price: 60_000,
+    maxKg: 1_000,
+    cooldownMin: 3,
+    valueMult: 2,
+    luck: 0.4,
+  },
+  {
+    name: "Poseidon's Trident",
+    price: 180_000,
+    maxKg: 2_000,
+    cooldownMin: 2,
+    valueMult: 2.5,
+    luck: 0.55,
+  },
 ];
+
+// Every catch pays this times its weight based value.
+export const FISH_VALUE_MULT = 2;
 
 export const BAIT_PRICE = 60;
 

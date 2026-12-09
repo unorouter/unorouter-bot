@@ -123,6 +123,7 @@ function handValue(hand: Card[]): number {
 type BjGame = {
   owner: string;
   bet: number;
+  stake: number;
   player: Array<Card & { suit: string }>;
   dealer: Array<Card & { suit: string }>;
   over: boolean;
@@ -197,7 +198,7 @@ async function settleBj(user: User, g: BjGame): Promise<EmbedBuilder> {
   } else {
     title = `💸 DEALER WINS  -${fmt(g.bet)} 🪙`;
   }
-  if (payout) await CoinService.credit(g.owner, payout);
+  await CoinService.settle(g.stake, g.owner, payout);
   return bjEmbed(user, g, { title, color });
 }
 
@@ -207,6 +208,7 @@ const MINE_CELLS = 20;
 type MinesGame = {
   owner: string;
   bet: number;
+  stake: number;
   mines: Set<number>;
   revealed: Set<number>;
   over: boolean;
@@ -273,6 +275,7 @@ function minesEmbed(user: User, g: MinesGame, title?: string, color?: number) {
 type HlGame = {
   owner: string;
   bet: number;
+  stake: number;
   card: number;
   mult: number;
   streak: number;
@@ -284,8 +287,8 @@ const cardName = (v: number) => RANKS[v - 1]!;
 
 function hlOdds(card: number) {
   return {
-    hi: card < 13 ? (EDGE * 13) / (13 - card) : 0,
-    lo: card > 1 ? (EDGE * 13) / (card - 1) : 0,
+    hi: card < 13 ? (EDGE * 12) / (13 - card) : 0,
+    lo: card > 1 ? (EDGE * 12) / (card - 1) : 0,
   };
 }
 
@@ -331,6 +334,12 @@ let lastDrawCheck = "";
 export class CoinCasinoCommand {
   @Once({ event: "ready" })
   startLottery([client]: ArgsOf<"ready">) {
+    void CoinService.refundOpenStakes()
+      .then(
+        (n) =>
+          n && logger.info("Refunded stakes of games cut by restart", { n }),
+      )
+      .catch((e) => logger.error("Stake refund failed", { error: String(e) }));
     const tick = (c: Client) => {
       const day = new Date().toISOString().slice(0, 10);
       if (lastDrawCheck === day) return;
@@ -353,7 +362,8 @@ export class CoinCasinoCommand {
     interaction: CommandInteraction,
   ) {
     if (!(await inGamesChannel(interaction))) return;
-    if (!(await CoinService.debit(interaction.user.id, bet))) {
+    const stake = await CoinService.debit(interaction.user.id, bet);
+    if (!stake) {
       await sendRefusal(
         interaction,
         "Not enough coins",
@@ -388,7 +398,7 @@ export class CoinCasinoCommand {
     let payout = 0;
     if (a.s === b.s && b.s === c.s) payout = bet * a.pay;
     else if (a.s === b.s || b.s === c.s || a.s === c.s) payout = bet;
-    if (payout) await CoinService.credit(interaction.user.id, payout);
+    await CoinService.settle(stake, interaction.user.id, payout);
     const title =
       payout > bet
         ? `${payout >= bet * 30 ? "🎰 JACKPOT" : "💰 THREE IN A ROW"}  +${fmt(payout - bet)} 🪙`
@@ -426,7 +436,8 @@ export class CoinCasinoCommand {
     interaction: CommandInteraction,
   ) {
     if (!(await inGamesChannel(interaction))) return;
-    if (!(await CoinService.debit(interaction.user.id, bet))) {
+    const stake = await CoinService.debit(interaction.user.id, bet);
+    if (!stake) {
       await sendRefusal(
         interaction,
         "Not enough coins",
@@ -438,6 +449,7 @@ export class CoinCasinoCommand {
     const g: BjGame = {
       owner: interaction.user.id,
       bet,
+      stake,
       player: [draw(), draw()],
       dealer: [draw(), draw()],
       over: false,
@@ -485,7 +497,10 @@ export class CoinCasinoCommand {
     if (g.owner !== interaction.user.id)
       return void (await notYours(interaction, "hand"));
     if (action === "double") {
-      if (g.player.length !== 2 || !(await CoinService.debit(g.owner, g.bet))) {
+      if (
+        g.player.length !== 2 ||
+        !(await CoinService.raise(g.stake, g.owner, g.bet))
+      ) {
         await interaction.reply({
           content: "You can't double this hand.",
           flags: [MessageFlags.Ephemeral],
@@ -530,7 +545,8 @@ export class CoinCasinoCommand {
     interaction: CommandInteraction,
   ) {
     if (!(await inGamesChannel(interaction))) return;
-    if (!(await CoinService.debit(interaction.user.id, bet))) {
+    const stake = await CoinService.debit(interaction.user.id, bet);
+    if (!stake) {
       await sendRefusal(
         interaction,
         "Not enough coins",
@@ -546,6 +562,7 @@ export class CoinCasinoCommand {
     const g: MinesGame = {
       owner: interaction.user.id,
       bet,
+      stake,
       mines,
       revealed: new Set(),
       over: false,
@@ -562,7 +579,7 @@ export class CoinCasinoCommand {
       const payout = Math.floor(
         g.bet * minesMultiplier(g.mines.size, g.revealed.size),
       );
-      void CoinService.credit(g.owner, payout);
+      void CoinService.settle(g.stake, g.owner, payout);
       void interaction
         .editReply({
           embeds: [
@@ -600,7 +617,7 @@ export class CoinCasinoCommand {
       minesGames.delete(id);
       const mult = minesMultiplier(g.mines.size, g.revealed.size);
       const payout = Math.floor(g.bet * mult);
-      await CoinService.credit(g.owner, payout);
+      await CoinService.settle(g.stake, g.owner, payout);
       await interaction.update({
         embeds: [
           minesEmbed(
@@ -618,12 +635,13 @@ export class CoinCasinoCommand {
     if (g.mines.has(cell)) {
       g.over = true;
       minesGames.delete(id);
+      await CoinService.settle(g.stake, g.owner, 0);
       await interaction.update({
         embeds: [
           minesEmbed(
             interaction.user,
             g,
-            `💥 BOOM  -${fmt(g.bet)} 🪙`,
+            `💥 BOOM, hit 1 of ${g.mines.size} bombs  -${fmt(g.bet)} 🪙`,
             COLOR.lose,
           ),
         ],
@@ -638,7 +656,7 @@ export class CoinCasinoCommand {
       const payout = Math.floor(
         g.bet * minesMultiplier(g.mines.size, g.revealed.size),
       );
-      await CoinService.credit(g.owner, payout);
+      await CoinService.settle(g.stake, g.owner, payout);
       await interaction.update({
         embeds: [
           minesEmbed(
@@ -668,7 +686,8 @@ export class CoinCasinoCommand {
     interaction: CommandInteraction,
   ) {
     if (!(await inGamesChannel(interaction))) return;
-    if (!(await CoinService.debit(interaction.user.id, bet))) {
+    const stake = await CoinService.debit(interaction.user.id, bet);
+    if (!stake) {
       await sendRefusal(
         interaction,
         "Not enough coins",
@@ -680,6 +699,7 @@ export class CoinCasinoCommand {
     const g: HlGame = {
       owner: interaction.user.id,
       bet,
+      stake,
       card: roll(2, 12),
       mult: 1,
       streak: 0,
@@ -692,7 +712,7 @@ export class CoinCasinoCommand {
       g.over = true;
       hlGames.delete(id);
       const payout = Math.floor(g.bet * g.mult);
-      void CoinService.credit(g.owner, payout);
+      void CoinService.settle(g.stake, g.owner, payout);
       void interaction
         .editReply(
           hlView(
@@ -727,7 +747,7 @@ export class CoinCasinoCommand {
       g.over = true;
       hlGames.delete(id);
       const payout = Math.floor(g.bet * g.mult);
-      await CoinService.credit(g.owner, payout);
+      await CoinService.settle(g.stake, g.owner, payout);
       await interaction.update(
         hlView(
           id,
@@ -741,12 +761,24 @@ export class CoinCasinoCommand {
     }
     const odds = hlOdds(g.card);
     const next = roll(1, 13);
+    if (next === g.card) {
+      await interaction.update(
+        hlView(
+          id,
+          interaction.user,
+          g,
+          `🤝 ANOTHER ${cardName(next)}, tie, keep going  ${g.mult.toFixed(2)}x`,
+        ),
+      );
+      return;
+    }
     const won = action === "hi" ? next > g.card : next < g.card;
     const prev = g.card;
     g.card = next;
     if (!won) {
       g.over = true;
       hlGames.delete(id);
+      await CoinService.settle(g.stake, g.owner, 0);
       await interaction.update(
         hlView(
           id,
