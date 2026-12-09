@@ -50,9 +50,9 @@ function multAt(game: CrashGame, at: number): number {
 const crashes = new Map<number, CrashGame>();
 let nextCrashId = 1;
 
-// 3% house edge: a fair crash point is 1/(1-r).
+// 1% house edge, so 1 round in 100 crashes at 1.00x. A fair crash point is 1/(1-r).
 function crashPoint(): number {
-  return Math.min(CRASH_MAX, Math.max(1, 0.97 / (1 - Math.random())));
+  return Math.min(CRASH_MAX, Math.max(1, 0.99 / (1 - Math.random())));
 }
 
 function crashEmbed(
