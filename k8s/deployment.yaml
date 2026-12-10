@@ -39,7 +39,7 @@ spec:
           # pinned by this repo's GHCR workflow (deploy job); ArgoCD rolls it out.
           # NEVER set this back to :latest -- a floating tag never changes the manifest, so
           # ArgoCD sees no diff and the deploy silently does not happen.
-          image: ghcr.io/unorouter/unorouter-bot:b85f43e521766b8f72d9075b9537f61f06162610@sha256:cbdb9ca6f362d180bb6adfede59c615f39fdb8d59800a730fa2160faaef4a269
+          image: ghcr.io/unorouter/unorouter-bot:120ccf9e4535a0e61d7be444cb168c9b01d49c5b@sha256:2f72d247da246155a7a9a6cb99532b3bf106f3986a7ac10bb168635cb01730b5
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }
