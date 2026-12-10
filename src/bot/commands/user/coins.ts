@@ -24,6 +24,11 @@ import {
   creatureById,
 } from "@/core/services/coins/creature.service";
 import { LotteryService } from "@/core/services/coins/lottery.service";
+import { MiningService } from "@/core/services/coins/mining.service";
+import {
+  StockService,
+  allCompanies,
+} from "@/core/services/coins/stock.service";
 import {
   ButtonIdBuilder,
   ButtonIdPattern,
@@ -152,12 +157,17 @@ export class CoinsCommand {
   ) {
     if (!(await inGamesChannel(interaction))) return;
     const target = picked ? asUser(picked) : interaction.user;
-    const [view, zoo, lottery] = await Promise.all([
+    const [view, zoo, lottery, farm, holdings, companies] = await Promise.all([
       CoinService.aquarium(target.id),
       CreatureService.zoo(target.id),
       LotteryService.status(target.id),
+      MiningService.farm(target.id),
+      StockService.portfolio(target.id),
+      allCompanies(),
     ]);
     const acc = view.acc;
+    const stocks = holdings.reduce((sum, h) => sum + h.value, 0);
+    const company = companies.find((c) => c.ownerId === target.id);
     const team = zoo.team
       .map((r) => creatureById(r.creature)?.emoji)
       .filter(Boolean)
@@ -168,7 +178,7 @@ export class CoinsCommand {
         name: target.displayName,
         iconURL: target.displayAvatarURL(),
       })
-      .setTitle(`🪙 ${fmt(acc.wallet + acc.bank)} coins`)
+      .setTitle(`🪙 ${fmt(acc.wallet + acc.bank + stocks)} net worth`)
       .setThumbnail(target.displayAvatarURL())
       .addFields(
         { name: "👛 Wallet", value: fmt(acc.wallet), inline: true },
@@ -192,6 +202,13 @@ export class CoinsCommand {
         },
         { name: "⚔️ Team", value: team || "none yet", inline: true },
         { name: "📦 Crates", value: fmt(zoo.crates), inline: true },
+        { name: "⛏️ Mining", value: `${fmt(farm.perHour)}/h`, inline: true },
+        { name: "📈 Stocks", value: `${fmt(stocks)} 🪙`, inline: true },
+        {
+          name: "🏢 Company",
+          value: company ? `${company.symbol} ${company.name}` : "none",
+          inline: true,
+        },
       )
       .setFooter({
         text: `🎟️ ${lottery.mine} lottery ticket${lottery.mine === 1 ? "" : "s"} today, /checklist for what's ready`,

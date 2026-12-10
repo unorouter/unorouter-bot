@@ -9,6 +9,19 @@ import {
   type GuildMember,
 } from "discord.js";
 import { logger } from "@/lib/logger";
+import { CREATURES, RODS, SPECIES } from "@/core/services/coins/coin.data";
+import { CoinService } from "@/core/services/coins/coin.service";
+import {
+  CreatureService,
+  creatureById,
+} from "@/core/services/coins/creature.service";
+import { EARN_COOLDOWN } from "@/core/services/coins/earn.service";
+import { LotteryService } from "@/core/services/coins/lottery.service";
+import { MiningService } from "@/core/services/coins/mining.service";
+import {
+  StockService,
+  allCompanies,
+} from "@/core/services/coins/stock.service";
 import { ConfigValidator } from "@/shared/config/validator";
 import { db } from "@/lib/db";
 import {
@@ -512,6 +525,72 @@ const lookupUserActivity = (scope: ToolScope) =>
     },
   });
 
+// Coin games are public (anyone can run /coins @user), so any member can be looked up.
+const lookupGameStats = (scope: ToolScope) =>
+  tool({
+    description:
+      "A member's coin game stats: wallet, bank, net worth with shares, daily streak, rod, aquarium and zoo progress, team, crates, GPU mining rate and pending coins, stock holdings with profit, founded company, today's quest and lottery tickets, and which commands are ready now. Coins are play money, never balance. Pass the numeric user ID from a mention, or omit it for the asker. Use for 'how many coins do I have', 'how is my farm', 'what should I play', 'is my daily ready', or to react to someone's progress in the games channel.",
+    inputSchema: z.object({
+      userId: z
+        .string()
+        .optional()
+        .describe("The numeric Discord user ID to look up; omit for the asker"),
+    }),
+    execute: async (input: { userId?: string }) => {
+      try {
+        const id = input.userId ?? scope.member.id;
+        const [acc, aquarium, zoo, farm, holdings, lottery, companies] =
+          await Promise.all([
+            CoinService.get(id),
+            CoinService.aquarium(id),
+            CreatureService.zoo(id),
+            MiningService.farm(id),
+            StockService.portfolio(id),
+            LotteryService.status(id),
+            allCompanies(),
+          ]);
+        const now = Date.now();
+        const rod = RODS[acc.rod] ?? RODS[0]!;
+        const ready = (at: number) =>
+          at <= now ? "ready" : `in ${Math.ceil((at - now) / 60_000)} min`;
+        const stocks = holdings.reduce((s, h) => s + h.value, 0);
+        return {
+          success: true,
+          wallet: acc.wallet,
+          bank: acc.bank,
+          netWorth: acc.wallet + acc.bank + stocks,
+          dailyStreak: acc.streak,
+          rod: rod.name,
+          bait: acc.bait,
+          aquarium: `${aquarium.rows.length}/${SPECIES.length} species, ${aquarium.perHour}/h, ${aquarium.pending} to collect`,
+          zoo: `${zoo.rows.length}/${CREATURES.length} creatures, ${zoo.crates} crates`,
+          team: zoo.team
+            .map((r) => creatureById(r.creature)?.name)
+            .filter(Boolean),
+          mining: `${farm.perHour}/h, ${farm.pending} mined and waiting`,
+          stocks: holdings.map(
+            (h) =>
+              `${h.company?.symbol ?? "?"} ${h.shares} shares, worth ${h.value}, profit ${h.profit}`,
+          ),
+          company: companies.find((c) => c.ownerId === id)?.symbol ?? null,
+          quest: CoinService.questLabel(acc),
+          lotteryTicketsToday: lottery.mine,
+          ready: {
+            daily: ready(acc.lastDailyAt + 20 * 3_600_000),
+            weekly: ready(acc.lastWeeklyAt + 7 * 24 * 3_600_000),
+            work: ready(acc.lastWorkAt + EARN_COOLDOWN.work),
+            dig: ready(acc.lastDigAt + EARN_COOLDOWN.dig),
+            fish: ready(acc.lastFishAt + rod.cooldownMin * 60_000),
+            hunt: ready(acc.lastHuntAt + 90_000),
+          },
+        };
+      } catch (error) {
+        logger.error("Game stats lookup failed", { error: String(error) });
+        return { success: false, error: "Could not load game stats" };
+      }
+    },
+  });
+
 export function createAiTools(scope: ToolScope) {
   return {
     searchMemeGifs,
@@ -521,5 +600,6 @@ export function createAiTools(scope: ToolScope) {
     getServerStats: getServerStats(scope),
     getStaffAndHelpers: getStaffAndHelpers(scope),
     lookupUserActivity: lookupUserActivity(scope),
+    lookupGameStats: lookupGameStats(scope),
   };
 }
