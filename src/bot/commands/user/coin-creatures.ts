@@ -13,6 +13,7 @@ import {
 } from "@/core/services/coins/creature.service";
 import { EARN_COOLDOWN } from "@/core/services/coins/earn.service";
 import { LotteryService } from "@/core/services/coins/lottery.service";
+import { MiningService } from "@/core/services/coins/mining.service";
 import {
   answer,
   asUser,
@@ -385,6 +386,7 @@ export class CoinCreaturesCommand {
         "/crash, /blackjack, /mines, /highlow, /slots, /coinflip, /box, /lottery",
       ],
       ["📈 Market", "/stocks, /invest, /portfolio, /found your own company"],
+      ["⛏️ Mining", "/rigs buy GPU rigs, /mining collect what they mined"],
       [
         "🦹 Social",
         "/heist with a crew, /pay up to 5 people, /deposit and /withdraw to stay safe",
@@ -414,10 +416,11 @@ export class CoinCreaturesCommand {
   async checklist(interaction: CommandInteraction) {
     if (!(await inGamesChannel(interaction))) return;
     const id = interaction.user.id;
-    const [acc, aquarium, lottery] = await Promise.all([
+    const [acc, aquarium, lottery, farm] = await Promise.all([
       CoinService.get(id),
       CoinService.aquarium(id),
       LotteryService.status(id),
+      MiningService.farm(id),
     ]);
     const now = Date.now();
     const rod = RODS[acc.rod] ?? RODS[0]!;
@@ -434,6 +437,7 @@ export class CoinCreaturesCommand {
       `🥺 /beg  ${ready(acc.lastBegAt + EARN_COOLDOWN.beg)}`,
       `📅 /weekly  ${ready(acc.lastWeeklyAt + 7 * 24 * 3_600_000)}`,
       `⚔️ /battle  ${ready(acc.lastBattleAt + 120_000)}`,
+      `⛏️ /mining  ${farm.perHour ? `💰 ${fmt(farm.pending)} mined` : "no rigs yet"}`,
       `🐠 /aquarium  ${aquarium.pending > 0 ? `💰 ${fmt(aquarium.pending)} to collect` : "nothing yet"}`,
       `📦 /crate  ${acc.crates ? `${acc.crates} to open` : "none"}`,
       `🎟️ /lottery  ${lottery.mine ? `${lottery.mine} tickets in` : "no tickets yet"}, pot ${fmt(lottery.pot)}`,

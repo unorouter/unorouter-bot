@@ -21,6 +21,7 @@ import "./commands/user/coin-creatures";
 import "./commands/user/coin-earn";
 import "./commands/user/coin-games";
 import "./commands/user/coin-market";
+import "./commands/user/coin-mining";
 import "./commands/user/coins";
 import "./commands/user/invite";
 import "./commands/user/me";

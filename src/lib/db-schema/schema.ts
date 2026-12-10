@@ -726,6 +726,9 @@ export const coinAccount = pgTable("coin_accounts", {
   lastWeeklyAt: bigint("last_weekly_at", { mode: "number" })
     .default(0)
     .notNull(),
+  miningCollectedAt: bigint("mining_collected_at", { mode: "number" })
+    .default(0)
+    .notNull(),
   lastDigAt: bigint("last_dig_at", { mode: "number" }).default(0).notNull(),
   lastWorkAt: bigint("last_work_at", { mode: "number" }).default(0).notNull(),
   lastBegAt: bigint("last_beg_at", { mode: "number" }).default(0).notNull(),
@@ -804,6 +807,20 @@ export const coinStake = pgTable("coin_stakes", {
   amount: bigint("amount", { mode: "number" }).notNull(),
   createdAt: createdAt(),
 });
+
+// GPU mining rigs per member and tier.
+export const coinRig = pgTable(
+  "coin_rigs",
+  {
+    id: serial("id").primaryKey(),
+    memberId: text("member_id").notNull(),
+    tier: integer("tier").notNull(),
+    count: integer("count").default(0).notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_coin_rigs_member_tier").on(table.memberId, table.tier),
+  ],
+);
 
 // Play coin stock market. Prices are shared server wide and move on a timer.
 export const coinStock = pgTable("coin_stocks", {
