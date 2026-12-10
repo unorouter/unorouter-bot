@@ -32,13 +32,14 @@ const HEIST_FINE = 150;
 // Caps how fast alts can funnel coins into one main.
 const PAY_DAILY_LIMIT = 5_000;
 const WEEKLY_COOLDOWN = 7 * 24 * HOUR;
-const WEEKLY_REWARD = 1_500;
+const WEEKLY_REWARD = 5_000;
+const DAILY_BASE = 300;
 const FISH_SELL: Record<Rarity, number> = {
-  COMMON: 4,
-  UNCOMMON: 12,
-  RARE: 40,
-  EPIC: 120,
-  LEGENDARY: 500,
+  COMMON: 8,
+  UNCOMMON: 24,
+  RARE: 80,
+  EPIC: 240,
+  LEGENDARY: 1_000,
 };
 
 export type Account = typeof coinAccount.$inferSelect;
@@ -304,8 +305,9 @@ export const CoinService = {
       // A missed day halves the streak instead of wiping it.
       const kept = now - acc.lastDailyAt <= STREAK_WINDOW;
       const streak = kept ? acc.streak + 1 : Math.floor(acc.streak / 2) + 1;
-      const bonus = 20 * Math.min(streak - 1, STREAK_MAX_BONUS);
-      const reward = (100 + bonus) * (weekendRush() ? RUSH_MULTIPLIER : 1);
+      const bonus = 50 * Math.min(streak - 1, STREAK_MAX_BONUS);
+      const reward =
+        (DAILY_BASE + bonus) * (weekendRush() ? RUSH_MULTIPLIER : 1);
       await tx
         .update(coinAccount)
         .set({ wallet: acc.wallet + reward, streak, lastDailyAt: now })
@@ -320,7 +322,7 @@ export const CoinService = {
         title: `🎁 DAILY CLAIMED  +${fmt(reward)} 🪙`,
         text: `${streakBar(streak)}\nStreak **${streak}** day${streak === 1 ? "" : "s"}. Come back within 48 hours to keep it going.${lost}${rushNote()}`,
         fields: [
-          { name: "Base", value: "100" },
+          { name: "Base", value: fmt(DAILY_BASE) },
           { name: "Streak bonus", value: `+${fmt(bonus)}` },
           { name: "Wallet", value: fmt(acc.wallet + reward) },
         ],
@@ -463,9 +465,9 @@ export const CoinService = {
       const quest = won ? await advanceQuest(tx, id, "flipwin") : null;
       return {
         ok: true,
-        tone: won ? (bet >= 1000 ? "jackpot" : "win") : "lose",
+        tone: won ? (bet >= 10_000 ? "jackpot" : "win") : "lose",
         title: won
-          ? `${bet >= 1000 ? "🎰 JACKPOT" : "💰 YOU WIN"}  +${fmt(bet)} 🪙`
+          ? `${bet >= 10_000 ? "💰 BIG WIN" : "💰 YOU WIN"}  +${fmt(bet)} 🪙`
           : `💸 YOU LOSE  -${fmt(bet)} 🪙`,
         text: `You called **${side}**, the 🪙 landed on **${landed}**.${quest ? `\n${quest}` : ""}`,
         fields: [

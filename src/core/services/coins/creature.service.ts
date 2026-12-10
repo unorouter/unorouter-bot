@@ -443,7 +443,7 @@ export const CreatureService = {
         const avgRank =
           mine.reduce((s, f) => s + RANK[f.creature.rarity], 0) / mine.length;
         const coins = aWins
-          ? Math.round(roll(40, 120) * (1 + avgRank * 0.3))
+          ? Math.round(roll(60, 160) * (1 + avgRank * 0.4))
           : 0;
         await grantXp(
           tx,

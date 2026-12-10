@@ -80,7 +80,7 @@ const JOBS = [
 
 const BEG: Outcome[] = [
   {
-    weight: 30,
+    weight: 15,
     min: 0,
     max: 0,
     lines: [
@@ -257,7 +257,7 @@ export const EarnService = {
 
   work(id: string) {
     return earn(id, "work", "⏳ Your shift isn't over", () => ({
-      amount: roll(150, 300),
+      amount: roll(500, 900),
       title: "💼 PAYDAY",
       text: `You ${line(JOBS)}. Come back in an hour for your next shift.`,
     }));

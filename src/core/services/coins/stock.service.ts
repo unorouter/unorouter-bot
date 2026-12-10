@@ -96,7 +96,7 @@ const BAD_NEWS = [
 ];
 
 const FOUNDED_START = 50;
-export const FOUND_PRICE = 25_000;
+export const FOUND_PRICE = 15_000;
 const MAX_FOUNDED = 10;
 
 export async function allCompanies(): Promise<Company[]> {
