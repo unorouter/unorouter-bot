@@ -11,7 +11,7 @@ import { Discord, SimpleCommand } from "discordx";
 
 @Discord()
 export class MessageLog {
-  @SimpleCommand({ aliases: ["backfill-messages"], prefix: "!" })
+  @SimpleCommand({ name: "backfill-messages", prefix: "!" })
   async backfillMessages(command: SimpleCommandMessage) {
     const message = command.message;
     if (!message.guild || !isStaff(message.member as GuildMember | null))
@@ -39,7 +39,7 @@ export class MessageLog {
     );
   }
 
-  @SimpleCommand({ aliases: ["digest"], prefix: "!" })
+  @SimpleCommand({ name: "digest", prefix: "!" })
   async digest(command: SimpleCommandMessage) {
     const message = command.message;
     if (!message.guild || !isStaff(message.member as GuildMember | null))
