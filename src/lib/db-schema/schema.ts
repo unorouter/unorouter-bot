@@ -1079,3 +1079,37 @@ export const watchlist = pgTable(
     uniqueIndex("uq_watchlist_guild_member").on(table.guildId, table.memberId),
   ],
 );
+
+// Public channel chat log for the staff digest. Unlike member_messages this
+// keeps content, so rows expire after DISCORD_MESSAGE_RETENTION_DAYS.
+export const discordMessage = pgTable(
+  "discord_messages",
+  {
+    messageId: text("message_id").primaryKey(),
+    guildId: text("guild_id").notNull(),
+    channelId: text("channel_id").notNull(),
+    channelName: text("channel_name").notNull(),
+    authorId: text("author_id").notNull(),
+    authorName: text("author_name").notNull(),
+    isBot: boolean("is_bot").default(false).notNull(),
+    content: text("content").notNull(),
+    referenceId: text("reference_id"),
+    attachmentUrls: text("attachment_urls")
+      .array()
+      .default(sql`'{}'::text[]`)
+      .notNull(),
+    createdAt: timestamp("created_at", {
+      precision: 3,
+      mode: "string",
+    }).notNull(),
+    editedAt: timestamp("edited_at", { precision: 3, mode: "string" }),
+    deletedAt: timestamp("deleted_at", { precision: 3, mode: "string" }),
+  },
+  (table) => [
+    index("idx_discord_messages_channel_created").on(
+      table.channelId,
+      table.createdAt,
+    ),
+    index("idx_discord_messages_created").on(table.createdAt),
+  ],
+);

@@ -1,5 +1,6 @@
 import { BoostService } from "@/core/services/boost/boost.service";
 import { CoinDropService } from "@/core/services/coins/coin-drop.service";
+import { MessageLogService } from "@/core/services/messages/message-log.service";
 import { MessagesService } from "@/core/services/messages/messages.service";
 import { DuplicateSpamService } from "@/core/services/spam/duplicate-spam.service";
 import { HoneypotService } from "@/core/services/spam/honeypot.service";
@@ -18,6 +19,9 @@ export async function handleMessageCreate(message: Message): Promise<void> {
     await message.delete().catch(() => {});
     return;
   }
+
+  // Logged before the spam checks so a removed message still gets its delete mark.
+  void MessageLogService.store(message);
 
   // Discord posts a system PREMIUM_GUILD_SUBSCRIPTION message in the configured
   // system channel for each boost transaction (including multi-boost from the

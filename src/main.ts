@@ -7,12 +7,19 @@ import { ServerTagService } from "@/core/services/server-tag/server-tag.service"
 import { GiveawayService } from "@/core/services/giveaway/giveaway.service";
 import { InviteService } from "@/core/services/invites/invite.service";
 import { MemberDataService } from "@/core/services/members/member-data.service";
+import { MessageDigestService } from "@/core/services/messages/message-digest.service";
+import { MessageLogService } from "@/core/services/messages/message-log.service";
 import { VoteService } from "@/core/services/vote/vote.service";
 import { WEBSITE_URL } from "@/shared/config/branding";
 import { ConfigValidator } from "@/shared/config/validator";
 import { ErrorBoundary } from "@/bot/guards/error-boundary.guard";
 import { startWebhookServer } from "@/elysia";
-import { ActivityType, GatewayIntentBits, type Guild, Partials } from "discord.js";
+import {
+  ActivityType,
+  GatewayIntentBits,
+  type Guild,
+  Partials,
+} from "discord.js";
 import { Client } from "discordx";
 import "./bot";
 
@@ -107,6 +114,8 @@ bot.once("clientReady", async () => {
   // Started after bootGuild so its first tick reconciles against a warm member cache.
   ServerTagService.startCron(bot);
   GiveawayService.startCron(bot);
+  MessageLogService.startCron();
+  MessageDigestService.startCron(bot);
   // Keep member-count channels fresh even if a join/leave rename was rate-limited
   // (Discord caps channel renames at 2/10min).
   setInterval(

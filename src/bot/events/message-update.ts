@@ -1,3 +1,4 @@
+import { MessageLogService } from "@/core/services/messages/message-log.service";
 import { MessagesService } from "@/core/services/messages/messages.service";
 import type { ArgsOf } from "discordx";
 import { Discord, On } from "discordx";
@@ -13,7 +14,10 @@ export class MessageUpdate {
       ? await newMessage.fetch().catch(() => null)
       : newMessage;
 
-    if (!message || !message.guild || message.author?.bot) return;
+    if (!message || !message.guild) return;
+    if (oldMessage.content !== message.content)
+      await MessageLogService.store(message);
+    if (message.author?.bot) return;
 
     if (oldMessage.content === message.content) return;
 
