@@ -10,7 +10,7 @@ import { EmbedBuilder, type Client, type Guild } from "discord.js";
 import { and, asc, eq, gte, isNull } from "drizzle-orm";
 import { z } from "zod";
 
-const DIGEST_CHANNEL = process.env.DIGEST_CHANNEL?.trim() || "moderator-only";
+const DIGEST_CHANNEL = process.env.DIGEST_CHANNEL?.trim() || "staff-only";
 const DIGEST_HOUR_UTC = Number(process.env.DIGEST_HOUR_UTC ?? 8);
 const UNANSWERED_HOURS = Number(process.env.DIGEST_UNANSWERED_HOURS) || 6;
 // Gemini input budget for the transcript, well under the context limit.
