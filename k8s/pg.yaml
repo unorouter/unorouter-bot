@@ -85,6 +85,7 @@ spec:
       - name: reader
         login: true
         disablePassword: true
+        connectionLimit: -1
         ensure: present
         inherit: true
         inRoles: ["pg_read_all_data"]
