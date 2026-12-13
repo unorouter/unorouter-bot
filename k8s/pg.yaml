@@ -76,6 +76,24 @@ spec:
       isolationCheck:
         enabled: true
 
+  # Teleport database access: tsh db connect bot-pg --db-user reader --db-name unorouter-bot-db.
+  # reader is cert-only (Teleport signs CN=reader per session, the queries land in its audit).
+  # clientCASecret is our own CA first (CNPG signs streaming_replica with its key) plus the
+  # Teleport db-client CA, from OpenBao secret/bot-pg-client-ca via infra databases/eso-pg-s3.yaml.
+  managed:
+    roles:
+      - name: reader
+        login: true
+        disablePassword: true
+        ensure: present
+        inherit: true
+        inRoles: ["pg_read_all_data"]
+  certificates:
+    clientCASecret: bot-pg-client-ca
+  postgresql:
+    pg_hba:
+      - hostssl unorouter-bot-db reader all cert
+
   # DR MODE: create-time-only recovery from S3 (see newapi-pg for the lineage mechanics).
   bootstrap:
     recovery:
