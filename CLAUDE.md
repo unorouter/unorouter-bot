@@ -45,8 +45,7 @@ Vars `CONNECT_GRANT_DOLLARS`, `VOTE_GRANT_DOLLARS`, `BOOST_GRANT_DOLLARS`, `INVI
 bao kv patch -mount=secret bot-env CONNECT_GRANT_DOLLARS=0.50 VOTE_GRANT_DOLLARS=0.025
 kubectl -n services annotate externalsecret bot-env force-sync=$(date +%s) --overwrite
 kubectl -n services rollout restart deploy/unorouter-bot
-kubectl -n services port-forward deploy/unorouter-bot 4000   # then, in another shell
-curl -s localhost:4000/rewards
+curl -s http://127.0.0.1:14000/rewards   # Teleport route `bot`, user unit tsh-bot
 ```
 
 Then re-run `/verify-panel` and `/vote-panel` (`purgeOwnPanels` makes that idempotent).
@@ -75,10 +74,10 @@ A locked channel (member count) or one denying `@everyone` SEND_MESSAGES needs a
 Kubeconfig `~/.kube/teleport-unorouter.yaml` (restart `tsh-kube` after `tsh login`). Nodes are Talos, `talosctl`, never `ssh`. Env is the `bot-env` Secret, the pod has no shell.
 
 ```bash
-kubectl -n services logs deploy/unorouter-bot --tail 100 -f
+logcli query --since 1h '{namespace="services", app="unorouter-bot"}'   # logs from Loki (LOKI_ADDR in ai-api CLAUDE.md), never kubectl logs
 ```
 
-DBs are CloudNativePG in namespace `databases`. new-api goes through `tsh db connect newapi-pg`. The bot DB is `unorouter-bot-db` on cluster `bot-pg`. Exec into its CURRENT primary only as a last resort (`kubectl -n databases get cluster bot-pg -o jsonpath='{.status.currentPrimary}'`, it drifts on failover). App user endpoints are `bot-pg-rw` and `newapi-pg-rw`, creds in OpenBao.
+DBs are CloudNativePG in namespace `databases`. new-api goes through `tsh db connect newapi-pg`. The bot DB is `unorouter-bot-db` on cluster `bot-pg`, read only through `tsh db connect bot-pg --db-user reader --db-name unorouter-bot-db` (writes go through the bot or a migration). App user endpoints are `bot-pg-rw` and `newapi-pg-rw`, creds in OpenBao.
 
 ## Server channels (guild 1498300365001588746)
 
