@@ -217,7 +217,9 @@ export class MessageLogService {
           ?.has(PermissionFlagsBits.ViewChannel)
       )
         continue;
-      let before: string | undefined;
+      // Public archived threads page by archive time. A thread id only turns into
+      // one through the cache, which is off here, so pass the time itself.
+      let before: Date | undefined;
       for (;;) {
         const archived = await channel.threads
           .fetchArchived({ type: "public", limit: 100, before }, false)
@@ -230,7 +232,8 @@ export class MessageLogService {
         const last = archived.threads.last();
         if (!archived.hasMore || !last?.archiveTimestamp) break;
         if (last.archiveTimestamp < cutoff) break;
-        before = last.id;
+        if (before && last.archiveTimestamp >= before.getTime()) break;
+        before = new Date(last.archiveTimestamp);
       }
     }
     const active = await guild.channels.fetchActiveThreads().catch(() => null);
