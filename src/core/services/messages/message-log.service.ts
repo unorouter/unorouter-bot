@@ -4,7 +4,6 @@ import { logger } from "@/lib/logger";
 import dayjs from "dayjs";
 import {
   ChannelType,
-  PermissionFlagsBits,
   type Guild,
   type GuildBasedChannel,
   type Message,
@@ -20,22 +19,19 @@ const LOGGED_TYPES = new Set<ChannelType>([
   ChannelType.GuildText,
   ChannelType.GuildAnnouncement,
   ChannelType.PublicThread,
+  ChannelType.PrivateThread,
   ChannelType.AnnouncementThread,
 ]);
 
 const ts = (d: Date | number) => dayjs(d).toISOString();
 
-// Only what @everyone can read is logged, which leaves out tickets, jail, staff
-// channels and private threads without a list to maintain.
+// Every server channel and thread the bot can read, staff, jail, tickets and
+// private threads included. Direct messages never reach this path.
 export function isLoggedChannel(
   channel: GuildBasedChannel | null | undefined,
 ): boolean {
   if (!channel || !LOGGED_TYPES.has(channel.type)) return false;
-  const everyone = channel.guild.roles.everyone;
-  return (
-    channel.permissionsFor(everyone)?.has(PermissionFlagsBits.ViewChannel) ??
-    false
-  );
+  return channel.viewable;
 }
 
 function row(message: Message<true>) {
@@ -211,29 +207,33 @@ export class MessageLogService {
         channel.type !== ChannelType.GuildForum
       )
         continue;
-      if (
-        !channel
-          .permissionsFor(guild.roles.everyone)
-          ?.has(PermissionFlagsBits.ViewChannel)
-      )
-        continue;
-      // Public archived threads page by archive time. A thread id only turns into
-      // one through the cache, which is off here, so pass the time itself.
-      let before: Date | undefined;
-      for (;;) {
-        const archived = await channel.threads
-          .fetchArchived({ type: "public", limit: 100, before }, false)
-          .catch(() => null);
-        if (!archived) break;
-        for (const thread of archived.threads.values()) {
-          await visit(thread);
-          channel.threads.cache.delete(thread.id);
+      if (!channel.viewable) continue;
+      const types: ("public" | "private")[] =
+        channel.type === ChannelType.GuildText
+          ? ["public", "private"]
+          : ["public"];
+      for (const type of types) {
+        // Public archived threads page by archive time, private ones by thread
+        // id. A public thread id only turns into a time through the cache,
+        // which is off here, so pass the time itself.
+        let before: Date | string | undefined;
+        let lastSeen: string | undefined;
+        for (;;) {
+          const archived = await channel.threads
+            .fetchArchived({ type, limit: 100, before }, false)
+            .catch(() => null);
+          if (!archived) break;
+          for (const thread of archived.threads.values()) {
+            await visit(thread);
+            channel.threads.cache.delete(thread.id);
+          }
+          const last = archived.threads.last();
+          if (!archived.hasMore || !last?.archiveTimestamp) break;
+          if (last.archiveTimestamp < cutoff || last.id === lastSeen) break;
+          lastSeen = last.id;
+          before =
+            type === "public" ? new Date(last.archiveTimestamp) : last.id;
         }
-        const last = archived.threads.last();
-        if (!archived.hasMore || !last?.archiveTimestamp) break;
-        if (last.archiveTimestamp < cutoff) break;
-        if (before && last.archiveTimestamp >= before.getTime()) break;
-        before = new Date(last.archiveTimestamp);
       }
     }
     const active = await guild.channels.fetchActiveThreads().catch(() => null);
