@@ -1080,7 +1080,7 @@ export const watchlist = pgTable(
   ],
 );
 
-// Public channel chat log for the staff digest. Unlike member_messages this
+// Server chat log staff query through Teleport. Unlike member_messages this
 // keeps content, so rows expire after DISCORD_MESSAGE_RETENTION_DAYS.
 export const discordMessage = pgTable(
   "discord_messages",

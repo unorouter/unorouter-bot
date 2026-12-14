@@ -1,4 +1,3 @@
-import { MessageDigestService } from "@/core/services/messages/message-digest.service";
 import {
   MESSAGE_RETENTION_DAYS,
   MessageLogService,
@@ -37,18 +36,5 @@ export class MessageLog {
         ? `Backfill done. ${result.messages} messages from ${result.channels} channels.`
         : "Backfill failed, see the logs.",
     );
-  }
-
-  @SimpleCommand({ name: "digest", prefix: "!" })
-  async digest(command: SimpleCommandMessage) {
-    const message = command.message;
-    if (!message.guild || !isStaff(message.member as GuildMember | null))
-      return;
-    if (!message.channel.isSendable()) return;
-    const posted = await MessageDigestService.post(message.guild);
-    if (!posted)
-      await message.channel.send(
-        "No digest. Either nothing was logged in the last day or the digest channel is missing.",
-      );
   }
 }
