@@ -6,12 +6,11 @@ import { googleClient } from "@/shared/integrations/google-ai";
 import { findTextChannel } from "@/shared/utils/channel.utils";
 import { generateText, Output } from "ai";
 import dayjs from "dayjs";
-import { EmbedBuilder, type Client, type Guild } from "discord.js";
+import { EmbedBuilder, type Guild } from "discord.js";
 import { and, asc, eq, gte, isNull } from "drizzle-orm";
 import { z } from "zod";
 
 const DIGEST_CHANNEL = process.env.DIGEST_CHANNEL?.trim() || "staff-only";
-const DIGEST_HOUR_UTC = Number(process.env.DIGEST_HOUR_UTC ?? 8);
 const UNANSWERED_HOURS = Number(process.env.DIGEST_UNANSWERED_HOURS) || 6;
 // Gemini input budget for the transcript, well under the context limit.
 const TRANSCRIPT_CHARS = 120_000;
@@ -212,28 +211,12 @@ export class MessageDigestService {
       return null;
     });
     if (!embeds) return false;
-    await channel
-      .send({ embeds })
-      .catch((e) =>
-        logger.error("Digest send failed", {
-          guild: guild.id,
-          error: String(e),
-        }),
-      );
-    return true;
-  }
-
-  static startCron(client: Client): void {
-    let lastDay = "";
-    setInterval(
-      () => {
-        const now = new Date();
-        const today = now.toISOString().slice(0, 10);
-        if (now.getUTCHours() !== DIGEST_HOUR_UTC || lastDay === today) return;
-        lastDay = today;
-        for (const guild of client.guilds.cache.values()) void this.post(guild);
-      },
-      10 * 60 * 1000,
+    await channel.send({ embeds }).catch((e) =>
+      logger.error("Digest send failed", {
+        guild: guild.id,
+        error: String(e),
+      }),
     );
+    return true;
   }
 }

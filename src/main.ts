@@ -7,7 +7,6 @@ import { ServerTagService } from "@/core/services/server-tag/server-tag.service"
 import { GiveawayService } from "@/core/services/giveaway/giveaway.service";
 import { InviteService } from "@/core/services/invites/invite.service";
 import { MemberDataService } from "@/core/services/members/member-data.service";
-import { MessageDigestService } from "@/core/services/messages/message-digest.service";
 import { MessageLogService } from "@/core/services/messages/message-log.service";
 import { VoteService } from "@/core/services/vote/vote.service";
 import { WEBSITE_URL } from "@/shared/config/branding";
@@ -115,7 +114,6 @@ bot.once("clientReady", async () => {
   ServerTagService.startCron(bot);
   GiveawayService.startCron(bot);
   MessageLogService.startCron();
-  MessageDigestService.startCron(bot);
   // Keep member-count channels fresh even if a join/leave rename was rate-limited
   // (Discord caps channel renames at 2/10min).
   setInterval(
