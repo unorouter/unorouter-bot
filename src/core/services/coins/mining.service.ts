@@ -18,18 +18,18 @@ export type Rig = {
   perHour: number;
 };
 
-// Every tier pays itself back in roughly four days of collecting.
+// Every tier pays itself back in roughly ten days of collecting.
 export const RIGS: Rig[] = [
-  { name: "Old Laptop", emoji: "💻", price: 2_000, perHour: 20 },
-  { name: "Gaming PC", emoji: "🖥️", price: 8_000, perHour: 90 },
-  { name: "Mining Rig", emoji: "⛏️", price: 30_000, perHour: 340 },
-  { name: "Server Rack", emoji: "🗄️", price: 100_000, perHour: 1_150 },
-  { name: "Data Center", emoji: "🏭", price: 350_000, perHour: 4_000 },
+  { name: "Old Laptop", emoji: "💻", price: 2_000, perHour: 8 },
+  { name: "Gaming PC", emoji: "🖥️", price: 8_000, perHour: 35 },
+  { name: "Mining Rig", emoji: "⛏️", price: 30_000, perHour: 130 },
+  { name: "Server Rack", emoji: "🗄️", price: 100_000, perHour: 450 },
+  { name: "Data Center", emoji: "🏭", price: 350_000, perHour: 1_500 },
 ];
 
 export const MAX_PER_TIER = 5;
-// Earnings stop piling up after this, so the farm needs a visit twice a day.
-export const STORAGE_HOURS = 12;
+// Earnings stop piling up after this, so the farm needs a visit a few times a day.
+export const STORAGE_HOURS = 8;
 const HOUR = 3_600_000;
 
 type Owned = typeof coinRig.$inferSelect;
