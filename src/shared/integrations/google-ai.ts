@@ -1,30 +1,32 @@
 import { logger } from "@/lib/logger";
 import {
   createGoogleGenerativeAI,
-  type GoogleGenerativeAIProvider
+  type GoogleGenerativeAIProvider,
 } from "@ai-sdk/google";
 import { APICallError, RetryError } from "ai";
 
-type RawModelId = Parameters<GoogleGenerativeAIProvider>[0];
-type ModelId = RawModelId extends infer T
-  ? T extends string
-    ? string extends T
-      ? never
-      : T
-    : never
-  : never;
+// The SDK's id list lags Google's, so unknown ids still pass as plain strings.
+type ModelId = Parameters<GoogleGenerativeAIProvider>[0];
 
-// Only models with a live free tier. gemini-2.0-flash / 2.5-flash-lite now
-// report free-tier limit:0, so they only waste rotation attempts.
+// Only models with a live free tier. Each id has its own daily free quota
+// (20 a day per key for the newest), so more ids means more replies a day.
 const FALLBACK_MODELS: ModelId[] = [
+  "gemini-4-helium",
+  "gemini-4-neon",
+  "gemini-4-hydrogen",
+  "gemini-4-carbon",
+  "gemini-helium",
   "gemini-3.8-flash",
   "gemini-3.7-flash",
   "gemini-3.6-flash",
   "gemini-3.5-flash-lite",
   "gemini-3.5-flash",
+  "gemini-3.1-flash-lite",
   "gemini-3.1-flash-lite-preview",
+  "gemini-flash-latest",
+  "gemini-flash-lite-latest",
   "gemini-3-flash-preview",
-  "gemini-2.5-flash"
+  "gemini-2.5-flash",
 ];
 
 function getApiKeys() {
@@ -50,7 +52,7 @@ function maskApiKey(key: string): string {
 }
 
 function getAPICallError(
-  error: unknown
+  error: unknown,
 ): InstanceType<typeof APICallError> | null {
   if (APICallError.isInstance(error)) return error;
   if (
@@ -63,7 +65,12 @@ function getAPICallError(
 }
 
 type ErrorCategory =
-  "rate_limit" | "key_error" | "non_retryable" | "image_download" | "unknown";
+  | "rate_limit"
+  | "key_error"
+  | "model_unavailable"
+  | "non_retryable"
+  | "image_download"
+  | "unknown";
 
 export class ImageDownloadError extends Error {
   constructor(message: string) {
@@ -71,6 +78,9 @@ export class ImageDownloadError extends Error {
     this.name = "ImageDownloadError";
   }
 }
+
+const MODEL_UNAVAILABLE =
+  /no longer available|is not found for API version|not supported for (this|the) model|is not supported by this model|function calling is not enabled|tool use is not supported/i;
 
 function categorizeError(error: unknown): ErrorCategory {
   // Check message first, since Gemini wraps download failures in various HTTP statuses
@@ -84,6 +94,12 @@ function categorizeError(error: unknown): ErrorCategory {
     message.includes("API key not valid") ||
     message.includes("PERMISSION_DENIED");
   if (isKeyError) return "key_error";
+
+  // A model that is gone or lacks a feature (tools, images) fails the same on
+  // every key, so it is skipped instead of ending the whole request.
+  const apiErrorBody = getAPICallError(error)?.responseBody ?? "";
+  if (MODEL_UNAVAILABLE.test(`${message} ${apiErrorBody}`))
+    return "model_unavailable";
 
   if (message.includes("INVALID_ARGUMENT")) return "non_retryable";
 
@@ -106,7 +122,7 @@ function categorizeError(error: unknown): ErrorCategory {
     // HTTP status-based detection
     if (apiError.statusCode === 429) return "rate_limit";
     if (apiError.statusCode === 403) return "key_error";
-    if (apiError.statusCode === 404) return "non_retryable";
+    if (apiError.statusCode === 404) return "model_unavailable";
     if (apiError.statusCode === 400) return "non_retryable";
 
     // Response body-based detection for ambiguous status codes
@@ -151,7 +167,7 @@ class GoogleClientRotator {
       this.currentKeyIndex = (this.currentKeyIndex + 1) % this.providers.length;
       logger.info("Rotated API key", {
         keyIndex: this.currentKeyIndex + 1,
-        totalKeys: this.providers.length
+        totalKeys: this.providers.length,
       });
     }
   }
@@ -165,15 +181,15 @@ class GoogleClientRotator {
     logger.info("Rotated model", {
       model: FALLBACK_MODELS[this.currentModelIndex],
       modelIndex: this.currentModelIndex + 1,
-      totalModels: FALLBACK_MODELS.length
+      totalModels: FALLBACK_MODELS.length,
     });
     return true;
   }
 
   async executeWithRotation<T>(
     operation: (
-      model: ReturnType<GoogleClientRotator["getModel"]>
-    ) => Promise<T>
+      model: ReturnType<GoogleClientRotator["getModel"]>,
+    ) => Promise<T>,
   ): Promise<T | null> {
     if (this.providers.length === 0) {
       logger.error("No API keys configured");
@@ -193,7 +209,7 @@ class GoogleClientRotator {
     logger.info("Starting AI request", {
       model: FALLBACK_MODELS[this.currentModelIndex],
       keyIndex: this.currentKeyIndex + 1,
-      totalKeys: this.providers.length
+      totalKeys: this.providers.length,
     });
 
     do {
@@ -210,13 +226,13 @@ class GoogleClientRotator {
               : !!result;
           if (!hasContent) {
             logger.warn("Empty response, rotating", {
-              model: FALLBACK_MODELS[this.currentModelIndex]
+              model: FALLBACK_MODELS[this.currentModelIndex],
             });
             this.rotateKey();
             continue;
           }
           logger.info("AI request succeeded", {
-            model: FALLBACK_MODELS[this.currentModelIndex]
+            model: FALLBACK_MODELS[this.currentModelIndex],
           });
           return result;
         } catch (error) {
@@ -229,15 +245,17 @@ class GoogleClientRotator {
             model: FALLBACK_MODELS[this.currentModelIndex],
             keyIndex: this.currentKeyIndex + 1,
             category: lastCategory,
-            message
+            message,
           });
 
           if (lastCategory === "image_download") {
             logger.warn(
-              "Image download failed, caller should retry without images"
+              "Image download failed, caller should retry without images",
             );
             throw new ImageDownloadError(message);
           }
+
+          if (lastCategory === "model_unavailable") break;
 
           if (lastCategory === "non_retryable") {
             logger.warn("Non-retryable error, stopping");
@@ -248,7 +266,7 @@ class GoogleClientRotator {
             const expiredKey = getApiKeys()[this.currentKeyIndex];
             if (expiredKey) {
               logger.warn("API key invalid", {
-                key: maskApiKey(expiredKey)
+                key: maskApiKey(expiredKey),
               });
             }
           }
@@ -277,7 +295,7 @@ class GoogleClientRotator {
 
     logger.warn("All models and keys exhausted", {
       totalModels: FALLBACK_MODELS.length,
-      totalKeys: this.providers.length
+      totalKeys: this.providers.length,
     });
     const finalMessage =
       lastError instanceof Error ? lastError.message : String(lastError);
