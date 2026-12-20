@@ -30,7 +30,7 @@ const STREAK_MAX_BONUS = 10;
 const AQUARIUM_MAX_HOURS = 24;
 const HEIST_FINE = 150;
 // Caps how fast alts can funnel coins into one main.
-const PAY_DAILY_LIMIT = 5_000;
+const PAY_DAILY_LIMIT = 25_000;
 const WEEKLY_COOLDOWN = 7 * 24 * HOUR;
 const WEEKLY_REWARD = 5_000;
 const DAILY_BASE = 300;
