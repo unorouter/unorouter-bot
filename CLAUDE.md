@@ -1,6 +1,6 @@
 # CLAUDE.md, unorouter-bot
 
-Discord bot for unorouter.com. discordx on discord.js, drizzle plus postgres-js, Gemini via `@ai-sdk/google` with key rotation. Runs on the Talos cluster, namespace `services`, deploy `unorouter-bot`. Prod is one `bun build --compile` binary on distroless (no shell, no `.env`). `bun dev` locally.
+Discord bot for unorouter.com. discordx on discord.js, drizzle plus postgres-js, Gemini via `@ai-sdk/google` with key rotation. Runs on the Talos cluster, namespace `services`, deploy `unorouter-bot`. Prod is one `bun compile` binary (machine code, no JIT, type errors fail the build) on distroless (no shell, no `.env`). `bun dev` locally.
 
 ## Deploy and config
 

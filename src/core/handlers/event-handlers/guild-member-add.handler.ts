@@ -130,7 +130,7 @@ async function readSavedRoles(member: GuildMember) {
 // Every saved role that still exists, is editable, and is not managed, plus Verified.
 async function restoreRoles(
   member: GuildMember,
-  savedRoles: Array<{ roleId: string; name: string }>,
+  savedRoles: Array<{ roleId: string; name: string | null }>,
 ): Promise<void> {
   const restoreIds = new Set<string>();
   for (const saved of savedRoles) {

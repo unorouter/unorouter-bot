@@ -30,6 +30,7 @@ export class HoneypotService {
     const logged = await ModLogService.record(params.guild, {
       action: "Messages Deleted",
       targetId: params.memberId,
+      moderatorId: null,
       reason: REASON,
     });
     void DeleteUserMessagesService.deleteUserMessages(params)
