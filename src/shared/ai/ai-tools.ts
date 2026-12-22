@@ -6,7 +6,9 @@ import {
   ChannelType,
   PermissionFlagsBits,
   type Guild,
+  type GuildBasedChannel,
   type GuildMember,
+  type GuildTextBasedChannel,
 } from "discord.js";
 import { logger } from "@/lib/logger";
 import { CREATURES, RODS, SPECIES } from "@/core/services/coins/coin.data";
@@ -38,12 +40,33 @@ import { LEVEL_LIST } from "@/shared/config/levels";
 import { STAFF_ROLES } from "@/shared/config/roles";
 
 // Never from model arguments: a prompt must not reach another guild or member's view.
-type ToolScope = { guild: Guild; member: GuildMember };
+// channel is where the reply is posted, which decides who gets to read it.
+type ToolScope = {
+  guild: Guild;
+  member: GuildMember;
+  channel: GuildTextBasedChannel;
+};
 
 const READ_CHANNEL = [
   PermissionFlagsBits.ViewChannel,
   PermissionFlagsBits.ReadMessageHistory,
 ];
+
+// A reply is read by everyone in its channel, not only by the asker, and a member's
+// earlier message in the shared history can be what asks for another channel. So every
+// role that reads the reply must be able to read the source as well.
+function replyAudienceCanRead(
+  scope: ToolScope,
+  source: GuildBasedChannel,
+): boolean {
+  if (source.id === scope.channel.id) return true;
+  if (source.type === ChannelType.PrivateThread) return false;
+  return scope.guild.roles.cache.every(
+    (role) =>
+      !scope.channel.permissionsFor(role)?.has(READ_CHANNEL) ||
+      !!source.permissionsFor(role)?.has(READ_CHANNEL),
+  );
+}
 
 function isModerator(member: GuildMember): boolean {
   return member.permissions.any([
@@ -116,7 +139,7 @@ async function searchGifs(query: string, limit: number = 5): Promise<string[]> {
 const gatherChannelContext = (scope: ToolScope) =>
   tool({
     description:
-      "Read recent human messages from a channel in this server to get more conversation context before answering. Bot messages (including your own) are excluded automatically. Pass the current channel's ID to catch up on what's being discussed. Only channels the asking user can read themselves are allowed; a refusal means they lack access, so do not describe that channel.",
+      "Read recent human messages from a channel in this server to get more conversation context before answering. Bot messages (including your own) are excluded automatically. Pass the current channel's ID to catch up on what's being discussed. Only the current channel and channels everyone here can read are allowed; a refusal means the channel is private, so do not describe it.",
     inputSchema: z.object({
       channelId: z
         .string()
@@ -157,6 +180,13 @@ const gatherChannelContext = (scope: ToolScope) =>
             success: false,
             error:
               "The asking user cannot read that channel. Refuse and do not reveal anything about it.",
+          };
+        }
+        if (!replyAudienceCanRead(scope, channel)) {
+          return {
+            success: false,
+            error:
+              "That channel is private and this reply is not. Refuse and do not reveal anything about it.",
           };
         }
 
@@ -360,7 +390,7 @@ const getServerStats = (scope: ToolScope) =>
           topChannels: topChannels
             .flatMap((c) => {
               const channel = guild.channels.cache.get(c.channelId);
-              return channel?.permissionsFor(scope.member).has(READ_CHANNEL)
+              return channel && replyAudienceCanRead(scope, channel)
                 ? [{ channel: channel.name, messages: c.count }]
                 : [];
             })

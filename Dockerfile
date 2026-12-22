@@ -1,9 +1,9 @@
 # One native binary (bun compile, no JIT) on distroless: no bun, no node_modules, no shell, no root.
 # Every runtime value comes from the bot-env Secret; the image carries no .env.
-FROM oven/bun:1.5 AS builder
+FROM oven/bun:1.5@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS builder
 WORKDIR /app
-COPY package.json ./
-RUN bun install
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile
 COPY . .
 # Builds only for the platform it runs on, each arch has its own CI runner. Type errors fail it.
 RUN bun compile --production src/main.ts --outfile /app/bot

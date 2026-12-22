@@ -27,14 +27,15 @@ export async function handleAiChatMessage(
     return;
   }
 
+  if (!message.inGuild()) return;
   const guild = message.guild;
   const member = message.member;
-  if (!guild || !member) return;
+  if (!member) return;
 
   try {
     const response = await AiChatService.generateResponse(
       message,
-      createAiTools({ guild, member }),
+      createAiTools({ guild, member, channel: message.channel }),
     );
 
     if (
@@ -50,7 +51,7 @@ export async function handleAiChatMessage(
       : undefined;
     const stickers = response.stickerId ? [response.stickerId] : undefined;
 
-    let lastMessage = message;
+    let lastMessage: Message = message;
     for (let i = 0; i < chunks.length; i++) {
       const isLast = i === chunks.length - 1;
       lastMessage = await replyResilient(lastMessage, {

@@ -6,4 +6,3 @@ dist
 *.log
 logs
 .DS_Store
-bun.lock*
