@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Workflow actions and Docker base images only, pinned by commit SHA and digest. Never a PR: minor, patch and digest bumps merge straight to main on Mondays; a major waits in the Dependency dashboard issue until its box is ticked. The CNPG Postgres image in k8s/pg.yaml moves by digest only, never by version. App dependencies are not managed here.",
+  "description": "Never a PR. Workflow actions and Docker base images, pinned by commit SHA and digest: minor, patch and digest bumps merge straight to main on Mondays, a major waits. Npm packages only wait in the Dependency dashboard issue, ticking the box merges them to main: npm gets security fixes and a lockfile refresh (indirect packages), no other bump. The CNPG Postgres image in k8s/pg.yaml moves by digest only, never by version.",
   "extends": [
     "config:recommended",
     ":semanticCommitsDisabled",
@@ -9,11 +9,12 @@
   "enabledManagers": [
     "github-actions",
     "dockerfile",
+    "bun",
     "custom.regex"
   ],
   "timezone": "Europe/Berlin",
   "schedule": [
-    "on monday"
+    "* * * * 1"
   ],
   "ignoreTests": true,
   "automerge": true,
@@ -45,6 +46,23 @@
         "patch"
       ],
       "enabled": false
+    },
+    {
+      "description": "npm: security fixes only, from vulnerabilityAlerts above",
+      "matchManagers": [
+        "bun"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch",
+        "pin",
+        "pinDigest",
+        "digest",
+        "rollback",
+        "replacement"
+      ],
+      "enabled": false
     }
   ],
   "customManagers": [
@@ -59,5 +77,16 @@
       ],
       "datasourceTemplate": "docker"
     }
-  ]
+  ],
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "dependencyDashboardApproval": true
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "dependencyDashboardApproval": true,
+    "schedule": [
+      "* * * * 1"
+    ]
+  }
 }
