@@ -1,0 +1,1 @@
+ALTER TABLE "boost_slots" ADD COLUMN "grant_dollars" double precision DEFAULT 0.5 NOT NULL;

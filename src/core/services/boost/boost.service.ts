@@ -89,6 +89,7 @@ export class BoostService {
           memberId,
           sourceMessageId: message.id,
           nextPayoutAt,
+          grantDollars: BOOST_GRANT_DOLLARS,
         })),
       );
     } catch (err) {
@@ -160,7 +161,7 @@ export class BoostService {
   }
 
   /**
-   * Monthly recurring cron. Pays $BOOST_GRANT_DOLLARS for every active slot
+   * Monthly recurring cron. Pays its own grant_dollars for every active slot
    * whose nextPayoutAt is due, then bumps nextPayoutAt by one interval. Runs
    * forever while the user keeps boosting.
    */
@@ -198,6 +199,7 @@ export class BoostService {
         memberId: boostSlot.memberId,
         messageId: boostSlot.sourceMessageId,
         slots: count(),
+        dollars: sql<number>`sum(${boostSlot.grantDollars})::float8`,
       })
       .from(boostSlot)
       .where(
@@ -232,7 +234,7 @@ export class BoostService {
       if (!row.messageId) continue;
       if (!(await GrantService.linkedUserId(row.memberId).catch(() => null)))
         continue;
-      const dollars = BOOST_GRANT_DOLLARS * row.slots;
+      const dollars = row.dollars;
       const reason =
         row.slots > 1 ? `server boost x${row.slots}` : "server boost";
       const claimed = await db
@@ -310,7 +312,7 @@ export class BoostService {
       try {
         const result = await GrantService.grantQuota({
           targetDiscordId: slot.memberId,
-          quota: dollarsToQuota(BOOST_GRANT_DOLLARS),
+          quota: dollarsToQuota(slot.grantDollars),
           reason: `boost monthly slot #${slot.id}`,
           sourceType: "boost",
           sourceId: String(slot.id),
@@ -416,6 +418,7 @@ export class BoostService {
             new Date(),
             PAYOUT_INTERVAL_DAYS,
           ).toISOString(),
+          grantDollars: BOOST_GRANT_DOLLARS,
         });
         // Retro months land as ONE grant, not N, to keep grants-log readable and
         // avoid hammering new-api.

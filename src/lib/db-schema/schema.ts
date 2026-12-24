@@ -359,6 +359,8 @@ export const boostSlot = pgTable(
     }).notNull(),
     active: boolean("active").default(true).notNull(),
     cancelledAt: timestamp("cancelled_at", { precision: 3, mode: "string" }),
+    // The rate this boost started at. A later cut only touches new boosts.
+    grantDollars: doublePrecision("grant_dollars").default(0.5).notNull(),
   },
   (table) => [
     index("idx_boost_slots_member_guild").on(table.memberId, table.guildId),
