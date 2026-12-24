@@ -17,6 +17,14 @@ export const LEVEL_LIST = LEVEL_ROLES.map((role, i) => ({
   dollars: Number.isFinite(LEVEL_GRANT_DOLLARS[i]) ? LEVEL_GRANT_DOLLARS[i]! : 0,
 }));
 
+// Jail and rejoins strip level roles, so a count well past the threshold is a
+// returning role, not a level up. The slack covers messages counted in parallel.
+const FRESH_LEVEL_UP_SLACK = 5;
+
+export function isFreshLevelUp(messageCount: number, threshold: number) {
+  return messageCount < threshold + FRESH_LEVEL_UP_SLACK;
+}
+
 export function levelUpMessage(
   userMention: string,
   roleMention: string,

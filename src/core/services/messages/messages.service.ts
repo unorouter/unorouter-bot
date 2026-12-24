@@ -7,7 +7,11 @@ import { logger } from "@/lib/logger";
 import { LevelRewardService } from "@/core/services/levels/level-reward.service";
 import { isAdmin } from "@/core/utils/command.utils";
 import { SHOULD_USER_LEVEL_UP } from "@/shared/config/features";
-import { LEVEL_LIST, levelUpMessage } from "@/shared/config/levels";
+import {
+  isFreshLevelUp,
+  LEVEL_LIST,
+  levelUpMessage,
+} from "@/shared/config/levels";
 import { JAIL } from "@/shared/config/roles";
 import {
   ALLOWED_INVITE_GUILDS,
@@ -118,6 +122,7 @@ export class MessagesService {
 
         if (role && member && !member.roles.cache.has(role.id) && role.editable) {
           await member.roles.add(role);
+          if (!isFreshLevelUp(memberMessagesCount, item.count)) continue;
 
           await (message.channel as TextChannel).send({
             content: levelUpMessage(member.toString(), role.toString()),
